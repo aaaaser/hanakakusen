@@ -1,0 +1,6 @@
+{
+  "name": "Hana no Kakusen 3D",
+  "description": "Simulasi perawatan pori-pori hidung 3D vertikal interaktif bergaya Hana no Kakusen Jokyo, siap untuk Browser Source OBS dengan integrasi WebSocket TikTok LIVE.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

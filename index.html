@@ -1,0 +1,3800 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Hana no Kakusen 3D — Simulasi Perawatan Pori</title>
+  <meta name="description" content="Simulasi perawatan pori-pori wajah 3D vertikal 360 derajat bergaya Hana no Kakusen Jokyo dengan 6 preset karakter, 5 alat 3D prosedural, dan integrasi WebSocket TikTok LIVE untuk Browser Source OBS." />
+  <meta property="og:title" content="Hana no Kakusen 3D — Simulasi Perawatan Pori" />
+  <meta property="og:description" content="Simulasi perawatan pori-pori wajah 3D vertikal 360 derajat siap OBS." />
+  <meta property="og:type" content="website" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-outer: #161313;
+      --bg-stage: #EAE2DD;
+      --ink-primary: #201A19;
+      --ink-secondary: #685C57;
+      --surface-hud: rgba(252, 249, 247, 0.92);
+      --surface-dark: rgba(25, 22, 21, 0.90);
+      --surface-dark-soft: rgba(255, 255, 255, 0.08);
+      --surface-dark-hover: rgba(255, 255, 255, 0.16);
+      --border-light: rgba(32, 26, 25, 0.11);
+      --border-dark: rgba(255, 255, 255, 0.14);
+      --accent-teal: #1B7A6E;
+      --accent-teal-soft: #7ADFD1;
+      --accent-teal-hover: #146158;
+      --accent-rose: #CF4959;
+      --accent-amber: #C9822B;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: var(--bg-outer);
+      font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: var(--ink-primary);
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    #app-shell {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at 50% 35%, #2B2524 0%, #131010 72%);
+    }
+
+    #stage {
+      position: relative;
+      width: min(100vw, calc(100vh * 9 / 16));
+      height: min(100vh, calc(100vw * 16 / 9));
+      aspect-ratio: 9 / 16;
+      overflow: hidden;
+      background: linear-gradient(180deg, #F1EAE6 0%, #E7DDD8 58%, #DCD0C9 100%);
+      box-shadow: 0 24px 80px rgba(0, 0, 0, 0.56);
+      touch-action: none;
+    }
+
+    @media (max-aspect-ratio: 10/16) {
+      #stage {
+        width: 100vw;
+        height: 100vh;
+        box-shadow: none;
+      }
+    }
+
+    #canvas-host {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      cursor: grab;
+    }
+
+    #canvas-host:active {
+      cursor: grabbing;
+    }
+
+    #canvas-host.tool-aim {
+      cursor: crosshair;
+    }
+
+    #canvas-host canvas {
+      display: block;
+      width: 100% !important;
+      height: 100% !important;
+    }
+
+    /* Hide HUD + Simulator cleanly for OBS mode (Key H) */
+    body.obs-clean .obs-hideable {
+      opacity: 0 !important;
+      pointer-events: none !important;
+      transform: translateY(-10px);
+    }
+
+    body.obs-clean #tool-dock-wrap.obs-hideable,
+    body.obs-clean #sim-panel-wrap.obs-hideable,
+    body.obs-clean #char-drawer.obs-hideable,
+    body.obs-clean #cam-bar.obs-hideable {
+      transform: translateY(14px);
+    }
+
+    /* Top Minimal Progress HUD */
+    .hud-top {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 20;
+      padding: clamp(12px, 2.2vh, 24px) clamp(12px, 2.8vw, 24px) 0;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      transition: opacity 220ms ease, transform 220ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    .hud-card {
+      background: var(--surface-hud);
+      border: 1px solid var(--border-light);
+      border-radius: 13px;
+      padding: 10px 14px;
+      box-shadow: 0 6px 24px rgba(56, 38, 30, 0.08);
+      pointer-events: auto;
+    }
+
+    .hud-row {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .hud-title-group {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .hud-title {
+      font-size: clamp(13px, 1.9vh, 19px);
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--ink-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .hud-meta {
+      font-size: clamp(10.5px, 1.2vh, 12.5px);
+      color: var(--ink-secondary);
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .hud-meta .sep {
+      opacity: 0.45;
+    }
+
+    .hud-stats {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      flex-shrink: 0;
+      font-family: "JetBrains Mono", ui-monospace, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .stat-timer {
+      font-size: clamp(12px, 1.5vh, 15px);
+      font-weight: 500;
+      color: var(--ink-secondary);
+    }
+
+    .stat-pct {
+      font-size: clamp(18px, 2.6vh, 27px);
+      font-weight: 600;
+      color: var(--accent-teal);
+      letter-spacing: -0.03em;
+      line-height: 1;
+    }
+
+    .progress-track {
+      margin-top: 8px;
+      width: 100%;
+      height: 5px;
+      border-radius: 999px;
+      background: rgba(32, 26, 25, 0.09);
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #279486 0%, #196B61 100%);
+      transition: width 220ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    /* Quick Action Strip directly under progress card (Alat / Karakter / SFX / H) */
+    .hud-quick-row {
+      margin-top: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .chip-group {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .hud-btn {
+      appearance: none;
+      border: 1px solid var(--border-light);
+      background: rgba(255, 255, 255, 0.78);
+      color: var(--ink-primary);
+      font-family: inherit;
+      font-size: clamp(10.5px, 1.18vh, 12px);
+      font-weight: 600;
+      padding: 5px 9px;
+      border-radius: 7px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+    }
+
+    .hud-btn:hover {
+      background: #FFFFFF;
+    }
+
+    .hud-btn.active {
+      background: var(--ink-primary);
+      color: #FBF8F6;
+      border-color: var(--ink-primary);
+    }
+
+    .hud-btn:focus-visible,
+    .tool-card:focus-visible,
+    .cam-btn:focus-visible,
+    .sim-btn:focus-visible,
+    .seg-btn:focus-visible,
+    .preset-btn:focus-visible,
+    .summary-btn:focus-visible {
+      outline: 2px solid var(--accent-teal);
+      outline-offset: 2px;
+    }
+
+    /* Toast Notifications */
+    #toast-area {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 5px;
+      min-height: 30px;
+      pointer-events: none;
+    }
+
+    .toast-item {
+      background: rgba(28, 24, 23, 0.92);
+      color: #FBF8F6;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 9px;
+      padding: 6px 12px;
+      font-size: clamp(11px, 1.3vh, 13.5px);
+      font-weight: 500;
+      max-width: 94%;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      opacity: 0;
+      transform: translateY(-5px);
+      transition: opacity 200ms ease, transform 220ms cubic-bezier(0.16, 1, 0.3, 1);
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.24);
+    }
+
+    .toast-item.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    .toast-item.combo {
+      background: rgba(19, 77, 70, 0.95);
+      border-color: rgba(122, 223, 209, 0.55);
+    }
+
+    .toast-item.red {
+      background: rgba(138, 34, 48, 0.94);
+      border-color: rgba(255, 174, 182, 0.45);
+    }
+
+    .toast-user {
+      font-weight: 700;
+    }
+
+    /* Character Customizer Drawer (Top Overlay when toggled) */
+    #char-drawer {
+      position: absolute;
+      left: clamp(10px, 2.4vw, 18px);
+      right: clamp(10px, 2.4vw, 18px);
+      top: clamp(118px, 15.8vh, 148px);
+      z-index: 32;
+      background: rgba(252, 249, 247, 0.96);
+      border: 1px solid var(--border-light);
+      border-radius: 14px;
+      padding: 12px;
+      box-shadow: 0 16px 38px rgba(42, 28, 22, 0.22);
+      display: none;
+      flex-direction: column;
+      gap: 10px;
+      transition: opacity 200ms ease, transform 200ms ease;
+    }
+
+    #char-drawer.open {
+      display: flex;
+    }
+
+    .drawer-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--ink-primary);
+    }
+
+    .preset-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 5px;
+    }
+
+    .preset-btn {
+      appearance: none;
+      border: 1px solid var(--border-light);
+      background: #F4EEEA;
+      color: var(--ink-primary);
+      font-family: inherit;
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 7px 4px;
+      border-radius: 8px;
+      cursor: pointer;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+    }
+
+    .preset-btn:hover {
+      background: #EBE2DC;
+    }
+
+    .preset-btn.active {
+      background: var(--accent-teal);
+      border-color: var(--accent-teal);
+      color: #FFFFFF;
+    }
+
+    .custom-row {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .custom-label {
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--ink-secondary);
+    }
+
+    .seg-bar {
+      display: grid;
+      gap: 3px;
+      padding: 2px;
+      background: rgba(32, 26, 25, 0.07);
+      border-radius: 8px;
+    }
+
+    .seg-3 { grid-template-columns: repeat(3, 1fr); }
+    .seg-4 { grid-template-columns: repeat(4, 1fr); }
+
+    .seg-btn {
+      appearance: none;
+      border: none;
+      background: transparent;
+      color: var(--ink-secondary);
+      font-family: inherit;
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 5px 4px;
+      border-radius: 6px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 140ms ease, color 140ms ease;
+    }
+
+    .seg-btn.active {
+      background: #FFFFFF;
+      color: var(--ink-primary);
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+    }
+
+    .skin-swatches {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .swatch-btn {
+      width: 24px;
+      height: 24px;
+      border-radius: 999px;
+      border: 2px solid transparent;
+      cursor: pointer;
+      transition: transform 120ms ease, border-color 120ms ease;
+    }
+
+    .swatch-btn:hover {
+      transform: scale(1.1);
+    }
+
+    .swatch-btn.active {
+      border-color: var(--ink-primary);
+      box-shadow: 0 0 0 2px #FFFFFF inset;
+    }
+
+    /* Camera Quick Angles Bar (sits discreetly above bottom dock) */
+    #cam-bar {
+      position: absolute;
+      left: 50%;
+      bottom: clamp(128px, 16.5vh, 148px);
+      transform: translateX(-50%);
+      z-index: 22;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px;
+      background: rgba(252, 249, 247, 0.88);
+      border: 1px solid var(--border-light);
+      border-radius: 10px;
+      box-shadow: 0 4px 16px rgba(42, 28, 22, 0.10);
+      transition: opacity 220ms ease, transform 220ms cubic-bezier(0.16, 1, 0.3, 1), bottom 220ms ease;
+      max-width: 96%;
+    }
+
+    body.tool-dock-closed #cam-bar {
+      bottom: clamp(58px, 8.2vh, 72px);
+    }
+
+    .cam-btn {
+      appearance: none;
+      border: none;
+      background: transparent;
+      color: var(--ink-secondary);
+      font-family: inherit;
+      font-size: clamp(10px, 1.12vh, 11.5px);
+      font-weight: 600;
+      padding: 5px 8px;
+      border-radius: 7px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 140ms ease, color 140ms ease;
+    }
+
+    .cam-btn:hover {
+      background: rgba(32, 26, 25, 0.07);
+      color: var(--ink-primary);
+    }
+
+    .cam-btn.active {
+      background: var(--ink-primary);
+      color: #FFFFFF;
+    }
+
+    /* Dedicated Tool Dock (toggle with Tab or Alat button) */
+    #tool-dock-wrap {
+      position: absolute;
+      left: 10px;
+      right: 10px;
+      bottom: clamp(10px, 1.5vh, 16px);
+      z-index: 28;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      transition: transform 240ms cubic-bezier(0.16, 1, 0.3, 1), opacity 200ms ease;
+    }
+
+    body.tool-dock-closed #tool-dock-wrap {
+      transform: translateY(calc(100% + 22px));
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .tool-dock {
+      width: 100%;
+      background: var(--surface-dark);
+      border: 1px solid var(--border-dark);
+      border-radius: 14px;
+      padding: 8px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.38);
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 5px;
+    }
+
+    .tool-card {
+      appearance: none;
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      background: var(--surface-dark-soft);
+      color: #F4EFEA;
+      border-radius: 10px;
+      padding: 8px 4px 7px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      text-align: center;
+      position: relative;
+      font-family: inherit;
+      transition: background 140ms ease, border-color 140ms ease, transform 100ms ease, color 140ms ease;
+    }
+
+    .tool-card:hover {
+      background: var(--surface-dark-hover);
+    }
+
+    .tool-card:active {
+      transform: scale(0.96);
+    }
+
+    .tool-card.active {
+      background: #FAF6F3;
+      color: #1F1A19;
+      border-color: #FAF6F3;
+    }
+
+    .tool-key {
+      position: absolute;
+      top: 4px;
+      right: 5px;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 9px;
+      font-weight: 600;
+      opacity: 0.58;
+    }
+
+    .tool-icon {
+      width: 22px;
+      height: 22px;
+      flex-shrink: 0;
+    }
+
+    .tool-name {
+      font-size: clamp(9.5px, 1.08vh, 11px);
+      font-weight: 700;
+      line-height: 1.1;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 100%;
+    }
+
+    .tool-fn {
+      font-size: clamp(8.5px, 0.94vh, 9.8px);
+      font-weight: 500;
+      opacity: 0.72;
+      line-height: 1.1;
+      white-space: nowrap;
+    }
+
+    /* Separate Local WebSocket Simulator Panel (Corner, Hideable with H) */
+    #sim-panel-wrap {
+      position: absolute;
+      left: 10px;
+      bottom: clamp(104px, 12.6vh, 118px);
+      z-index: 26;
+      transition: opacity 220ms ease, transform 220ms cubic-bezier(0.16, 1, 0.3, 1);
+      display: none;
+    }
+
+    #sim-panel-wrap.open {
+      display: block;
+    }
+
+    .sim-panel {
+      width: 212px;
+      background: rgba(25, 22, 21, 0.93);
+      border: 1px solid var(--border-dark);
+      border-radius: 12px;
+      padding: 9px;
+      color: #F4EFEA;
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.34);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .sim-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 10.5px;
+      font-weight: 700;
+      color: rgba(244, 239, 234, 0.85);
+    }
+
+    .ws-label {
+      font-family: "JetBrains Mono", monospace;
+      font-size: 9.5px;
+      color: rgba(244, 239, 234, 0.56);
+    }
+
+    .ws-label.connected {
+      color: var(--accent-teal-soft);
+    }
+
+    .sim-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4px;
+    }
+
+    .sim-btn {
+      appearance: none;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(255, 255, 255, 0.08);
+      color: #F6F1EE;
+      font-family: inherit;
+      font-size: 10px;
+      font-weight: 600;
+      padding: 6px 5px;
+      border-radius: 7px;
+      cursor: pointer;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      transition: background 140ms ease;
+    }
+
+    .sim-btn:hover {
+      background: rgba(255, 255, 255, 0.18);
+    }
+
+    .sim-btn.accent-teal {
+      border-color: rgba(122, 223, 209, 0.45);
+      color: #C7F5EE;
+    }
+
+    .sim-btn.accent-rose {
+      border-color: rgba(232, 120, 134, 0.45);
+      color: #FCD6DB;
+    }
+
+    /* Discrete reveal button when OBS clean mode hides HUD */
+    #obs-reveal-btn {
+      position: absolute;
+      right: 10px;
+      bottom: 10px;
+      z-index: 35;
+      border: 1px solid var(--border-light);
+      background: rgba(252, 249, 247, 0.86);
+      color: var(--ink-primary);
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 11px;
+      font-weight: 600;
+      font-family: inherit;
+      cursor: pointer;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 200ms ease;
+    }
+
+    body.obs-clean #obs-reveal-btn {
+      opacity: 0.4;
+      pointer-events: auto;
+    }
+
+    body.obs-clean #obs-reveal-btn:hover {
+      opacity: 1;
+    }
+
+    /* Completion Overlay */
+    #complete-overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 45;
+      background: rgba(22, 18, 17, 0.74);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 280ms ease;
+    }
+
+    #complete-overlay.open {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .summary-card {
+      width: 100%;
+      max-width: 390px;
+      background: #FCF9F7;
+      border: 1px solid var(--border-light);
+      border-radius: 18px;
+      padding: 22px 18px 18px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.44);
+      text-align: center;
+      transform: translateY(12px) scale(0.97);
+      transition: transform 300ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    #complete-overlay.open .summary-card {
+      transform: translateY(0) scale(1);
+    }
+
+    .summary-kicker {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--accent-teal);
+      margin-bottom: 4px;
+    }
+
+    .summary-title {
+      font-size: clamp(21px, 2.8vh, 26px);
+      font-weight: 700;
+      letter-spacing: -0.025em;
+      color: var(--ink-primary);
+      margin-bottom: 4px;
+    }
+
+    .summary-profile {
+      font-size: 12.5px;
+      color: var(--ink-secondary);
+      margin-bottom: 14px;
+    }
+
+    .summary-metrics {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      padding: 12px 0;
+      margin-bottom: 14px;
+      border-top: 1px solid var(--border-light);
+      border-bottom: 1px solid var(--border-light);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .metric-cell {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .metric-label {
+      font-size: 11px;
+      color: var(--ink-secondary);
+    }
+
+    .metric-value {
+      font-family: "JetBrains Mono", monospace;
+      font-size: 18px;
+      font-weight: 600;
+      color: var(--ink-primary);
+    }
+
+    .zone-strip {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+      margin-bottom: 16px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .zone-box {
+      background: #F2ECE8;
+      border: 1px solid var(--border-light);
+      border-radius: 9px;
+      padding: 7px 4px;
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+
+    .zone-name {
+      font-size: 10px;
+      color: var(--ink-secondary);
+    }
+
+    .zone-val {
+      font-family: "JetBrains Mono", monospace;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--accent-teal);
+    }
+
+    .summary-btn {
+      width: 100%;
+      appearance: none;
+      border: none;
+      background: var(--accent-teal);
+      color: #FFFFFF;
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: 600;
+      padding: 12px 18px;
+      border-radius: 10px;
+      cursor: pointer;
+      transition: background 140ms ease;
+    }
+
+    .summary-btn:hover {
+      background: var(--accent-teal-hover);
+    }
+
+    .summary-countdown {
+      margin-top: 9px;
+      font-size: 11.5px;
+      color: var(--ink-secondary);
+      font-family: "JetBrains Mono", monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    #webgl-fallback {
+      position: absolute;
+      inset: 0;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 28px;
+      text-align: center;
+      background: #EAE2DD;
+      color: var(--ink-primary);
+      z-index: 60;
+    }
+
+    #webgl-fallback.visible {
+      display: flex;
+    }
+  </style>
+</head>
+<body>
+  <div id="app-shell">
+    <main id="stage" aria-label="Simulasi Perawatan Pori 3D Hana no Kakusen">
+      <div id="canvas-host"></div>
+
+      <!-- Minimal Top HUD -->
+      <header class="hud-top obs-hideable">
+        <div class="hud-card">
+          <div class="hud-row">
+            <div class="hud-title-group">
+              <h1 class="hud-title">Hana no Kakusen</h1>
+              <div class="hud-meta">
+                <span id="meta-profile">Remaja Perempuan</span>
+                <span class="sep" aria-hidden="true">·</span>
+                <span id="meta-cleaned">0 / 40 bersih</span>
+              </div>
+            </div>
+            <div class="hud-stats">
+              <span id="hud-timer" class="stat-timer">00:00</span>
+              <span id="hud-pct" class="stat-pct">0%</span>
+            </div>
+          </div>
+          <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progress-bar">
+            <div class="progress-fill" id="progress-fill"></div>
+          </div>
+          <div class="hud-quick-row">
+            <div class="chip-group">
+              <button type="button" class="hud-btn active" id="btn-toggle-tools">Alat (Tab)</button>
+              <button type="button" class="hud-btn" id="btn-toggle-char">Karakter</button>
+              <button type="button" class="hud-btn" id="btn-toggle-sim">Simulasi</button>
+            </div>
+            <div class="chip-group">
+              <button type="button" class="hud-btn" id="btn-audio" title="Suara">SFX</button>
+              <button type="button" class="hud-btn" id="btn-obs-hide" title="Mode OBS (H)">H</button>
+            </div>
+          </div>
+        </div>
+        <div id="toast-area" aria-live="polite"></div>
+      </header>
+
+      <!-- Character Preset & Parametric Customizer Drawer -->
+      <section id="char-drawer" class="obs-hideable" aria-label="Profil dan Kustomisasi Karakter">
+        <div class="drawer-head">
+          <span>Profil Karakter</span>
+          <button type="button" class="hud-btn" id="btn-char-random">Acak</button>
+        </div>
+        <div class="preset-grid" id="preset-grid"></div>
+        <div class="custom-row">
+          <span class="custom-label">Jenis Kelamin</span>
+          <div class="seg-bar seg-3" id="gender-bar">
+            <button type="button" class="seg-btn" data-gender="Perempuan">Perempuan</button>
+            <button type="button" class="seg-btn" data-gender="Laki-laki">Laki-laki</button>
+            <button type="button" class="seg-btn" data-gender="Netral">Netral</button>
+          </div>
+        </div>
+        <div class="custom-row">
+          <span class="custom-label">Kelompok Usia</span>
+          <div class="seg-bar seg-4" id="age-bar">
+            <button type="button" class="seg-btn" data-age="Remaja">Remaja</button>
+            <button type="button" class="seg-btn" data-age="Dewasa">Dewasa</button>
+            <button type="button" class="seg-btn" data-age="Paruh Baya">Paruh Baya</button>
+            <button type="button" class="seg-btn" data-age="Lansia">Lansia</button>
+          </div>
+        </div>
+        <div class="custom-row">
+          <span class="custom-label">Warna Kulit</span>
+          <div class="skin-swatches" id="skin-swatches"></div>
+        </div>
+      </section>
+
+      <!-- Separate Local WebSocket Simulator Panel (Corner) -->
+      <aside id="sim-panel-wrap" class="obs-hideable" aria-label="Simulator TikTok LIVE">
+        <div class="sim-panel">
+          <div class="sim-head">
+            <span>Simulasi LIVE</span>
+            <span id="ws-label" class="ws-label">Offline</span>
+          </div>
+          <div class="sim-grid">
+            <button type="button" class="sim-btn" id="btn-sim-g1">Gift 1-4</button>
+            <button type="button" class="sim-btn accent-teal" id="btn-sim-g5">Gift 5-9</button>
+            <button type="button" class="sim-btn accent-teal" id="btn-sim-g10" style="grid-column: span 2;">Gift 10+ (Kombo Penuh)</button>
+            <button type="button" class="sim-btn" id="btn-sim-putar">Chat "putar"</button>
+            <button type="button" class="sim-btn" id="btn-sim-ganti">Chat "ganti"</button>
+            <button type="button" class="sim-btn accent-rose" id="btn-sim-merah" style="grid-column: span 2;">Chat "merah"</button>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Camera Quick Angles Bar -->
+      <nav id="cam-bar" class="obs-hideable" aria-label="Sudut Kamera">
+        <button type="button" class="cam-btn active" data-cam="front">Depan</button>
+        <button type="button" class="cam-btn" data-cam="left">Kiri</button>
+        <button type="button" class="cam-btn" data-cam="right">Kanan</button>
+        <button type="button" class="cam-btn" data-cam="top">Atas</button>
+        <button type="button" class="cam-btn" id="btn-cam-auto">Putar Otomatis</button>
+      </nav>
+
+      <!-- Dedicated Tool Dock (Toggle via Alat button or Tab) -->
+      <section id="tool-dock-wrap" class="obs-hideable" aria-label="Menu Pemilihan Alat">
+        <div class="tool-dock">
+          <button type="button" class="tool-card" data-tool="steamer" id="tool-steamer">
+            <span class="tool-key">1</span>
+            <svg class="tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 20v-6"/>
+              <path d="M8 20h8"/>
+              <rect x="8" y="9" width="8" height="5" rx="2"/>
+              <path d="M9 6c0-1.5 1-2 1-3"/>
+              <path d="M12 6c0-1.5 1-2 1-3"/>
+              <path d="M15 6c0-1.5 1-2 1-3"/>
+            </svg>
+            <span class="tool-name">Steamer</span>
+            <span class="tool-fn">Lunakkan pori</span>
+          </button>
+
+          <button type="button" class="tool-card active" data-tool="extractor" id="tool-extractor">
+            <span class="tool-key">2</span>
+            <svg class="tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="16.5" cy="7.5" r="3.5"/>
+              <path d="M14 10 5 19"/>
+              <path d="M8.5 15.5l2 2"/>
+            </svg>
+            <span class="tool-name">Extractor</span>
+            <span class="tool-fn">Tekan komedo</span>
+          </button>
+
+          <button type="button" class="tool-card" data-tool="tweezers" id="tool-tweezers">
+            <span class="tool-key">3</span>
+            <svg class="tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M5 19 18 6"/>
+              <path d="M5 19 13 4"/>
+              <path d="M14 7l3 3"/>
+            </svg>
+            <span class="tool-name">Tweezers</span>
+            <span class="tool-fn">Cabut helai</span>
+          </button>
+
+          <button type="button" class="tool-card" data-tool="vacuum" id="tool-vacuum">
+            <span class="tool-key">4</span>
+            <svg class="tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="7" y="4" width="10" height="7" rx="3"/>
+              <path d="M10 11v8"/>
+              <path d="M14 11v8"/>
+              <path d="M9 19h6"/>
+            </svg>
+            <span class="tool-name">Vacuum</span>
+            <span class="tool-fn">Sedot banyak</span>
+          </button>
+
+          <button type="button" class="tool-card" data-tool="cotton" id="tool-cotton">
+            <span class="tool-key">5</span>
+            <svg class="tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="7.5"/>
+              <circle cx="12" cy="12" r="4" stroke-dasharray="2 2"/>
+            </svg>
+            <span class="tool-name">Cotton Pad</span>
+            <span class="tool-fn">Seka bersih</span>
+          </button>
+        </div>
+      </section>
+
+      <button type="button" id="obs-reveal-btn" aria-label="Tampilkan HUD">HUD (H)</button>
+
+      <!-- Round Complete Summary Overlay -->
+      <section id="complete-overlay" role="dialog" aria-modal="true" aria-labelledby="summary-title">
+        <div class="summary-card">
+          <div class="summary-kicker">Progres 100%</div>
+          <h2 class="summary-title" id="summary-title">Wajah Bersih Sempurna</h2>
+          <div class="summary-profile" id="summary-profile">Remaja Perempuan · Kulit Cerah Hangat</div>
+          <div class="summary-metrics">
+            <div class="metric-cell">
+              <span class="metric-label">Waktu Selesai</span>
+              <span class="metric-value" id="summary-time">00:00</span>
+            </div>
+            <div class="metric-cell">
+              <span class="metric-label">Pori Dibersihkan</span>
+              <span class="metric-value" id="summary-count">40 / 40</span>
+            </div>
+          </div>
+          <div class="zone-strip">
+            <div class="zone-box"><span class="zone-name">Hidung</span><span class="zone-val" id="z-nose">16/16</span></div>
+            <div class="zone-box"><span class="zone-name">Dahi</span><span class="zone-val" id="z-forehead">10/10</span></div>
+            <div class="zone-box"><span class="zone-name">Pipi</span><span class="zone-val" id="z-cheek">8/8</span></div>
+            <div class="zone-box"><span class="zone-name">Dagu</span><span class="zone-val" id="z-chin">6/6</span></div>
+          </div>
+          <button type="button" class="summary-btn" id="btn-restart">Ulangi Sekarang</button>
+          <div class="summary-countdown" id="summary-countdown">Karakter acak berikutnya dalam 8s</div>
+        </div>
+      </section>
+
+      <div id="webgl-fallback">
+        <div>
+          <h2 style="font-size:18px;margin-bottom:8px;">WebGL Tidak Tersedia</h2>
+          <p style="font-size:14px;color:#685C57;">Aktifkan akselerasi perangkat keras pada browser atau OBS Browser Source untuk menampilkan adegan 3D.</p>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'https://esm.sh/three@0.170.0';
+    import { OrbitControls } from 'https://esm.sh/three@0.170.0/examples/jsm/controls/OrbitControls.js';
+    import { GLTFLoader } from 'https://esm.sh/three@0.170.0/examples/jsm/loaders/GLTFLoader.js';
+    import { RoomEnvironment } from 'https://esm.sh/three@0.170.0/examples/jsm/environments/RoomEnvironment.js';
+
+    // =========================================================================
+    // 1. KONFIGURASI, PRESET KARAKTER (6 PRESET) & DETEKSI SOFTWARE WEBGL
+    // =========================================================================
+    const TOTAL_PORES = 40;
+    const AUTO_RESET_SECONDS = 8;
+    const WS_URL = 'ws://localhost:8081';
+    const WS_RECONNECT_MS = 3000;
+
+    const SKIN_TONES = [
+      { id: 'fair', name: 'Cerah Hangat', base: '#F1D4C3', shade: '#D6A891', blush: '#DC857B' },
+      { id: 'ivory', name: 'Ivory Alami', base: '#EAC6B1', shade: '#CE9B82', blush: '#D47B73' },
+      { id: 'warm', name: 'Sawo Muda', base: '#DDB294', shade: '#BC8A6A', blush: '#C97062' },
+      { id: 'tan', name: 'Sawo Matang', base: '#C79270', shade: '#9E6B4B', blush: '#B45E52' },
+      { id: 'olive', name: 'Zaitun Hangat', base: '#D2A688', shade: '#A97B5E', blush: '#BF6C60' },
+      { id: 'deep', name: 'Cokelat Hangat', base: '#A27051', shade: '#794E35', blush: '#93483F' },
+    ];
+
+    // 6 parametric character presets (each keeps an optional `glbUrl` hook for GLTFLoader)
+    const CHARACTER_PRESETS = [
+      {
+        id: 'teen_f',
+        label: 'Remaja Perempuan',
+        gender: 'Perempuan',
+        ageGroup: 'Remaja',
+        skinId: 'fair',
+        hairStyle: 'bob_soft',
+        hairColor: 0x2E221D,
+        browColor: '#3B2B23',
+        lipColor: 'rgba(205, 112, 110, 0.78)',
+        jawWidth: 0.90,
+        chinWidth: 0.86,
+        chinLength: 0.96,
+        foreheadHeight: 1.00,
+        cheekVolume: 1.06,
+        noseLength: 0.94,
+        noseWidth: 0.92,
+        noseProjection: 0.96,
+        browThickness: 0.82,
+        freckles: 0.55,
+        wrinkles: 0.05,
+        stubble: 0.0,
+        dryness: 0.08,
+        blushStrength: 0.34,
+        zoneBias: { nose: 1.25, forehead: 0.88, cheek: 0.82, chin: 0.84 },
+        glbUrl: null,
+      },
+      {
+        id: 'teen_m',
+        label: 'Remaja Laki-laki',
+        gender: 'Laki-laki',
+        ageGroup: 'Remaja',
+        skinId: 'ivory',
+        hairStyle: 'short_layered',
+        hairColor: 0x231D1A,
+        browColor: '#29201B',
+        lipColor: 'rgba(182, 108, 100, 0.62)',
+        jawWidth: 1.03,
+        chinWidth: 1.04,
+        chinLength: 1.02,
+        foreheadHeight: 1.02,
+        cheekVolume: 0.96,
+        noseLength: 1.02,
+        noseWidth: 1.02,
+        noseProjection: 1.02,
+        browThickness: 1.28,
+        freckles: 0.16,
+        wrinkles: 0.06,
+        stubble: 0.04,
+        dryness: 0.12,
+        blushStrength: 0.18,
+        zoneBias: { nose: 1.18, forehead: 1.22, cheek: 0.84, chin: 0.96 },
+        glbUrl: null,
+      },
+      {
+        id: 'adult_f',
+        label: 'Dewasa Perempuan',
+        gender: 'Perempuan',
+        ageGroup: 'Dewasa',
+        skinId: 'ivory',
+        hairStyle: 'wavy_bun',
+        hairColor: 0x3F2A20,
+        browColor: '#4A3124',
+        lipColor: 'rgba(198, 98, 96, 0.84)',
+        jawWidth: 0.93,
+        chinWidth: 0.88,
+        chinLength: 1.02,
+        foreheadHeight: 1.03,
+        cheekVolume: 1.12,
+        noseLength: 1.00,
+        noseWidth: 0.90,
+        noseProjection: 1.04,
+        browThickness: 0.90,
+        freckles: 0.14,
+        wrinkles: 0.18,
+        stubble: 0.0,
+        dryness: 0.16,
+        blushStrength: 0.30,
+        zoneBias: { nose: 1.16, forehead: 0.92, cheek: 1.20, chin: 0.90 },
+        glbUrl: null,
+      },
+      {
+        id: 'adult_m',
+        label: 'Dewasa Laki-laki',
+        gender: 'Laki-laki',
+        ageGroup: 'Dewasa',
+        skinId: 'tan',
+        hairStyle: 'buzz_crop',
+        hairColor: 0x1E1A18,
+        browColor: '#221C18',
+        lipColor: 'rgba(156, 94, 86, 0.65)',
+        jawWidth: 1.12,
+        chinWidth: 1.14,
+        chinLength: 1.05,
+        foreheadHeight: 1.01,
+        cheekVolume: 0.94,
+        noseLength: 1.08,
+        noseWidth: 1.10,
+        noseProjection: 1.12,
+        browThickness: 1.35,
+        freckles: 0.06,
+        wrinkles: 0.24,
+        stubble: 0.62,
+        dryness: 0.22,
+        blushStrength: 0.12,
+        zoneBias: { nose: 1.22, forehead: 1.18, cheek: 0.94, chin: 1.24 },
+        glbUrl: null,
+      },
+      {
+        id: 'middle_age',
+        label: 'Paruh Baya',
+        gender: 'Netral',
+        ageGroup: 'Paruh Baya',
+        skinId: 'olive',
+        hairStyle: 'balding_side',
+        hairColor: 0x4C4642,
+        browColor: '#4A433E',
+        lipColor: 'rgba(164, 98, 92, 0.62)',
+        jawWidth: 1.06,
+        chinWidth: 1.06,
+        chinLength: 1.04,
+        foreheadHeight: 1.07,
+        cheekVolume: 0.98,
+        noseLength: 1.06,
+        noseWidth: 1.06,
+        noseProjection: 1.08,
+        browThickness: 1.08,
+        freckles: 0.20,
+        wrinkles: 0.58,
+        stubble: 0.20,
+        dryness: 0.36,
+        blushStrength: 0.16,
+        zoneBias: { nose: 1.12, forehead: 1.10, cheek: 1.05, chin: 1.04 },
+        glbUrl: null,
+      },
+      {
+        id: 'senior',
+        label: 'Lansia',
+        gender: 'Netral',
+        ageGroup: 'Lansia',
+        skinId: 'warm',
+        hairStyle: 'silver_short',
+        hairColor: 0xBDBBB8,
+        browColor: '#989490',
+        lipColor: 'rgba(154, 98, 92, 0.54)',
+        jawWidth: 1.00,
+        chinWidth: 0.98,
+        chinLength: 1.00,
+        foreheadHeight: 1.06,
+        cheekVolume: 0.88,
+        noseLength: 1.10,
+        noseWidth: 1.12,
+        noseProjection: 1.10,
+        browThickness: 1.00,
+        freckles: 0.32,
+        wrinkles: 0.95,
+        stubble: 0.08,
+        dryness: 0.68,
+        blushStrength: 0.12,
+        zoneBias: { nose: 1.05, forehead: 1.08, cheek: 1.00, chin: 1.00 },
+        glbUrl: null,
+      },
+    ];
+
+    const isSoftwareGl = (() => {
+      try {
+        const probe = document.createElement('canvas');
+        const gl = probe.getContext('webgl2') || probe.getContext('webgl');
+        if (!gl) return true;
+        const ext = gl.getExtension('WEBGL_debug_renderer_info');
+        const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+        const gpu = String(gl.getParameter(param) || '');
+        gl.getExtension('WEBGL_lose_context')?.loseContext();
+        return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+      } catch {
+        return true;
+      }
+    })();
+
+    // =========================================================================
+    // 2. AUDIO PROSEDURAL (WEB AUDIO API UNTUK 5 ALAT BERBEDA)
+    // =========================================================================
+    class SoundEngine {
+      constructor() {
+        this.ctx = null;
+        this.muted = false;
+        this.noiseBuffer = null;
+        this.lastSteamAt = 0;
+        this.lastWipeAt = 0;
+      }
+
+      unlock() {
+        if (!this.ctx) {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (!AudioCtx) return;
+          this.ctx = new AudioCtx();
+          const len = Math.floor(this.ctx.sampleRate * 0.6);
+          this.noiseBuffer = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+          const data = this.noiseBuffer.getChannelData(0);
+          for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+        }
+        if (this.ctx && this.ctx.state === 'suspended') {
+          this.ctx.resume().catch(() => {});
+        }
+      }
+
+      // 1) Warm Steamer: soft soothing warm vapor hiss
+      playSteam() {
+        if (this.muted) return;
+        this.unlock();
+        if (!this.ctx || !this.noiseBuffer) return;
+        const now = this.ctx.currentTime;
+        if (now - this.lastSteamAt < 0.14) return;
+        this.lastSteamAt = now;
+
+        const src = this.ctx.createBufferSource();
+        src.buffer = this.noiseBuffer;
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.setValueAtTime(980, now);
+        filter.frequency.linearRampToValueAtTime(1450, now + 0.18);
+        filter.Q.setValueAtTime(0.8, now);
+
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(0.001, now);
+        g.gain.linearRampToValueAtTime(0.085, now + 0.06);
+        g.gain.exponentialRampToValueAtTime(0.0008, now + 0.34);
+
+        src.connect(filter);
+        filter.connect(g);
+        g.connect(this.ctx.destination);
+        src.start(now);
+        src.stop(now + 0.36);
+      }
+
+      // 2) Loop Extractor: satisfying bubbly extraction pop
+      playPop(combo = 0) {
+        if (this.muted) return;
+        this.unlock();
+        if (!this.ctx) return;
+        const now = this.ctx.currentTime;
+        const s = 1 + Math.min(combo, 6) * 0.075 + (Math.random() - 0.5) * 0.06;
+
+        const osc = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(160 * s, now);
+        osc.frequency.exponentialRampToValueAtTime(510 * s, now + 0.055);
+        osc.frequency.exponentialRampToValueAtTime(135 * s, now + 0.145);
+        g.gain.setValueAtTime(0.001, now);
+        g.gain.linearRampToValueAtTime(0.22, now + 0.012);
+        g.gain.exponentialRampToValueAtTime(0.0008, now + 0.155);
+        osc.connect(g);
+        g.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.16);
+      }
+
+      // 3) Precision Tweezers: crisp metallic pinch & elastic pluck
+      playPluck() {
+        if (this.muted) return;
+        this.unlock();
+        if (!this.ctx) return;
+        const now = this.ctx.currentTime;
+
+        const click = this.ctx.createOscillator();
+        const cg = this.ctx.createGain();
+        click.type = 'triangle';
+        click.frequency.setValueAtTime(1950, now);
+        click.frequency.exponentialRampToValueAtTime(760, now + 0.032);
+        cg.gain.setValueAtTime(0.001, now);
+        cg.gain.linearRampToValueAtTime(0.09, now + 0.004);
+        cg.gain.exponentialRampToValueAtTime(0.0008, now + 0.04);
+        click.connect(cg);
+        cg.connect(this.ctx.destination);
+        click.start(now);
+        click.stop(now + 0.045);
+
+        const pluck = this.ctx.createOscillator();
+        const pg = this.ctx.createGain();
+        pluck.type = 'sine';
+        pluck.frequency.setValueAtTime(320, now + 0.03);
+        pluck.frequency.exponentialRampToValueAtTime(640, now + 0.12);
+        pg.gain.setValueAtTime(0.001, now + 0.03);
+        pg.gain.linearRampToValueAtTime(0.14, now + 0.045);
+        pg.gain.exponentialRampToValueAtTime(0.0008, now + 0.18);
+        pluck.connect(pg);
+        pg.connect(this.ctx.destination);
+        pluck.start(now + 0.03);
+        pluck.stop(now + 0.19);
+      }
+
+      // 4) Pore Vacuum: resonant glass suction whoosh
+      playVacuum(hits = 1) {
+        if (this.muted) return;
+        this.unlock();
+        if (!this.ctx || !this.noiseBuffer) return;
+        const now = this.ctx.currentTime;
+
+        const osc = this.ctx.createOscillator();
+        const og = this.ctx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(110, now);
+        osc.frequency.linearRampToValueAtTime(185, now + 0.14);
+        osc.frequency.linearRampToValueAtTime(92, now + 0.30);
+
+        const lp = this.ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(380, now);
+        og.gain.setValueAtTime(0.001, now);
+        og.gain.linearRampToValueAtTime(0.08, now + 0.05);
+        og.gain.exponentialRampToValueAtTime(0.0008, now + 0.32);
+
+        osc.connect(lp);
+        lp.connect(og);
+        og.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.34);
+
+        const src = this.ctx.createBufferSource();
+        src.buffer = this.noiseBuffer;
+        const bp = this.ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(520, now);
+        bp.frequency.exponentialRampToValueAtTime(1600, now + 0.22);
+        bp.Q.setValueAtTime(1.8, now);
+        const ng = this.ctx.createGain();
+        ng.gain.setValueAtTime(0.001, now);
+        ng.gain.linearRampToValueAtTime(0.075, now + 0.04);
+        ng.gain.exponentialRampToValueAtTime(0.0008, now + 0.26);
+        src.connect(bp);
+        bp.connect(ng);
+        ng.connect(this.ctx.destination);
+        src.start(now);
+        src.stop(now + 0.28);
+
+        for (let i = 0; i < Math.min(hits, 4); i++) {
+          setTimeout(() => this.playPop(i), 50 + i * 65);
+        }
+      }
+
+      // 5) Cotton Pad: silky wipe swish + gentle sparkle chime
+      playWipe() {
+        if (this.muted) return;
+        this.unlock();
+        if (!this.ctx || !this.noiseBuffer) return;
+        const now = this.ctx.currentTime;
+        if (now - this.lastWipeAt < 0.09) return;
+        this.lastWipeAt = now;
+
+        const src = this.ctx.createBufferSource();
+        src.buffer = this.noiseBuffer;
+        const bp = this.ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(2200, now);
+        bp.frequency.exponentialRampToValueAtTime(1150, now + 0.14);
+        bp.Q.setValueAtTime(1.0, now);
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(0.001, now);
+        g.gain.linearRampToValueAtTime(0.07, now + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0008, now + 0.16);
+        src.connect(bp);
+        bp.connect(g);
+        g.connect(this.ctx.destination);
+        src.start(now);
+        src.stop(now + 0.18);
+
+        const chime = this.ctx.createOscillator();
+        const cg = this.ctx.createGain();
+        chime.type = 'sine';
+        chime.frequency.setValueAtTime(840 + Math.random() * 200, now);
+        cg.gain.setValueAtTime(0.001, now);
+        cg.gain.linearRampToValueAtTime(0.028, now + 0.01);
+        cg.gain.exponentialRampToValueAtTime(0.0008, now + 0.14);
+        chime.connect(cg);
+        cg.connect(this.ctx.destination);
+        chime.start(now);
+        chime.stop(now + 0.16);
+      }
+
+      playSoftTap() {
+        if (this.muted) return;
+        this.unlock();
+        if (!this.ctx) return;
+        const now = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(132, now);
+        osc.frequency.exponentialRampToValueAtTime(68, now + 0.09);
+        g.gain.setValueAtTime(0.001, now);
+        g.gain.linearRampToValueAtTime(0.10, now + 0.008);
+        g.gain.exponentialRampToValueAtTime(0.0008, now + 0.1);
+        osc.connect(g);
+        g.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.11);
+      }
+
+      playSwitch() {
+        if (this.muted) return;
+        this.unlock();
+        if (!this.ctx) return;
+        const now = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(620, now);
+        osc.frequency.exponentialRampToValueAtTime(440, now + 0.045);
+        g.gain.setValueAtTime(0.001, now);
+        g.gain.linearRampToValueAtTime(0.055, now + 0.005);
+        g.gain.exponentialRampToValueAtTime(0.0008, now + 0.05);
+        osc.connect(g);
+        g.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.055);
+      }
+
+      playComplete() {
+        if (this.muted) return;
+        this.unlock();
+        if (!this.ctx) return;
+        const notes = [523.25, 659.25, 783.99, 1046.5];
+        const base = this.ctx.currentTime;
+        notes.forEach((f, i) => {
+          const t = base + i * 0.09;
+          const osc = this.ctx.createOscillator();
+          const g = this.ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(f, t);
+          g.gain.setValueAtTime(0.001, t);
+          g.gain.linearRampToValueAtTime(0.09, t + 0.025);
+          g.gain.exponentialRampToValueAtTime(0.0008, t + 0.62);
+          osc.connect(g);
+          g.connect(this.ctx.destination);
+          osc.start(t);
+          osc.stop(t + 0.65);
+        });
+      }
+    }
+
+    const sound = new SoundEngine();
+
+    // =========================================================================
+    // 3. REFERENSI DOM & UTILITAS
+    // =========================================================================
+    const canvasHost = document.getElementById('canvas-host');
+    const metaProfile = document.getElementById('meta-profile');
+    const metaCleaned = document.getElementById('meta-cleaned');
+    const hudTimer = document.getElementById('hud-timer');
+    const hudPct = document.getElementById('hud-pct');
+    const progressBar = document.getElementById('progress-bar');
+    const progressFill = document.getElementById('progress-fill');
+    const toastArea = document.getElementById('toast-area');
+
+    const btnToggleTools = document.getElementById('btn-toggle-tools');
+    const btnToggleChar = document.getElementById('btn-toggle-char');
+    const btnToggleSim = document.getElementById('btn-toggle-sim');
+    const btnAudio = document.getElementById('btn-audio');
+    const btnObsHide = document.getElementById('btn-obs-hide');
+    const obsRevealBtn = document.getElementById('obs-reveal-btn');
+
+    const charDrawer = document.getElementById('char-drawer');
+    const presetGrid = document.getElementById('preset-grid');
+    const btnCharRandom = document.getElementById('btn-char-random');
+    const genderBar = document.getElementById('gender-bar');
+    const ageBar = document.getElementById('age-bar');
+    const skinSwatches = document.getElementById('skin-swatches');
+
+    const simPanelWrap = document.getElementById('sim-panel-wrap');
+    const wsLabel = document.getElementById('ws-label');
+    const camBar = document.getElementById('cam-bar');
+    const btnCamAuto = document.getElementById('btn-cam-auto');
+
+    const completeOverlay = document.getElementById('complete-overlay');
+    const summaryProfile = document.getElementById('summary-profile');
+    const summaryTime = document.getElementById('summary-time');
+    const summaryCount = document.getElementById('summary-count');
+    const summaryCountdown = document.getElementById('summary-countdown');
+    const btnRestart = document.getElementById('btn-restart');
+    const zNoseEl = document.getElementById('z-nose');
+    const zForeheadEl = document.getElementById('z-forehead');
+    const zCheekEl = document.getElementById('z-cheek');
+    const zChinEl = document.getElementById('z-chin');
+
+    function mulberry32(seed) {
+      let a = seed >>> 0;
+      return function () {
+        a |= 0;
+        a = (a + 0x6D2B79F5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+
+    function gauss(x, y, cx, cy, sx, sy) {
+      const dx = (x - cx) / sx;
+      const dy = (y - cy) / sy;
+      return Math.exp(-(dx * dx + dy * dy));
+    }
+
+    function formatTime(sec) {
+      const s = Math.max(0, Math.floor(sec));
+      return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+    }
+
+    function showToast(user, message, variant = '') {
+      const el = document.createElement('div');
+      el.className = `toast-item ${variant}`;
+      const u = document.createElement('span');
+      u.className = 'toast-user';
+      u.textContent = user;
+      el.appendChild(u);
+      el.appendChild(document.createTextNode(` ${message}`));
+      toastArea.appendChild(el);
+      while (toastArea.children.length > 2) {
+        toastArea.removeChild(toastArea.firstChild);
+      }
+      requestAnimationFrame(() => el.classList.add('visible'));
+      window.setTimeout(() => {
+        el.classList.remove('visible');
+        window.setTimeout(() => el.parentNode?.removeChild(el), 240);
+      }, 2600);
+    }
+
+    // =========================================================================
+    // 4. SCENE THREE.JS, STUDIO LIGHTING & ORBITCONTROLS 360 DERAJAT
+    // =========================================================================
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0xE8DFDA);
+    scene.fog = new THREE.FogExp2(0xE8DFDA, 0.036);
+
+    const camera = new THREE.PerspectiveCamera(36, 9 / 16, 0.1, 50);
+    camera.position.set(0, 0.12, 5.25);
+
+    let renderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: !isSoftwareGl,
+        alpha: false,
+        powerPreference: 'high-performance',
+      });
+    } catch {
+      document.getElementById('webgl-fallback').classList.add('visible');
+      throw new Error('WebGL tidak tersedia');
+    }
+
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    renderer.shadowMap.enabled = !isSoftwareGl;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    canvasHost.appendChild(renderer.domElement);
+
+    renderer.domElement.addEventListener('webglcontextlost', (e) => e.preventDefault());
+
+    const pmremGenerator = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmremGenerator.dispose();
+
+    const hemiLight = new THREE.HemisphereLight(0xFFF8F4, 0xC2ABA1, 0.92);
+    hemiLight.position.set(0, 7, 2);
+    scene.add(hemiLight);
+
+    const keyLight = new THREE.DirectionalLight(0xFFF2E6, 1.5);
+    keyLight.position.set(2.8, 3.8, 4.6);
+    keyLight.castShadow = !isSoftwareGl;
+    keyLight.shadow.mapSize.set(1024, 1024);
+    keyLight.shadow.camera.near = 0.5;
+    keyLight.shadow.camera.far = 16;
+    keyLight.shadow.camera.left = -2.8;
+    keyLight.shadow.camera.right = 2.8;
+    keyLight.shadow.camera.top = 3.2;
+    keyLight.shadow.camera.bottom = -3.2;
+    keyLight.shadow.bias = -0.0005;
+    keyLight.shadow.normalBias = 0.02;
+    scene.add(keyLight);
+
+    const fillLight = new THREE.DirectionalLight(0xE1ECF7, 0.58);
+    fillLight.position.set(-3.6, 1.4, 3.0);
+    scene.add(fillLight);
+
+    const rimLight = new THREE.DirectionalLight(0xFFE7DA, 0.80);
+    rimLight.position.set(0.0, 2.8, -4.2);
+    scene.add(rimLight);
+
+    // Subtle studio floor shadow disc underneath bust
+    const floorShadowCanvas = document.createElement('canvas');
+    floorShadowCanvas.width = 256;
+    floorShadowCanvas.height = 256;
+    const fsc = floorShadowCanvas.getContext('2d');
+    const fsg = fsc.createRadialGradient(128, 128, 12, 128, 128, 120);
+    fsg.addColorStop(0, 'rgba(62, 42, 34, 0.28)');
+    fsg.addColorStop(1, 'rgba(62, 42, 34, 0)');
+    fsc.fillStyle = fsg;
+    fsc.fillRect(0, 0, 256, 256);
+    const floorShadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.8, 3.8),
+      new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(floorShadowCanvas), transparent: true, depthWrite: false })
+    );
+    floorShadow.rotation.x = -Math.PI / 2;
+    floorShadow.position.y = -2.02;
+    scene.add(floorShadow);
+
+    // OrbitControls: full 360 horizontal rotation, safe vertical clamp so camera stays above neck base
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.set(0, 0.02, 0.12);
+    controls.minAzimuthAngle = -Infinity;
+    controls.maxAzimuthAngle = Infinity;
+    controls.minPolarAngle = 0.28;
+    controls.maxPolarAngle = 1.92;
+    controls.minDistance = 2.65;
+    controls.maxDistance = 8.4;
+    controls.enableDamping = !isSoftwareGl;
+    controls.dampingFactor = 0.06;
+    controls.enablePan = false;
+    controls.autoRotateSpeed = 1.35;
+    controls.update();
+
+    // Smooth camera preset transition target (cancelled immediately when user drags)
+    let camTransition = null; // { azimuth, polar, dist }
+    let autoRotateEnabled = false;
+
+    controls.addEventListener('start', () => {
+      camTransition = null;
+    });
+
+    function moveCameraPreset(azimuth, polar, dist = 5.05) {
+      camTransition = { azimuth, polar, dist };
+      if (autoRotateEnabled && azimuth !== undefined) {
+        autoRotateEnabled = false;
+        controls.autoRotate = false;
+        btnCamAuto.classList.remove('active');
+      }
+    }
+
+    function rotateCameraByDegrees(deg) {
+      camTransition = null;
+      const offset = camera.position.clone().sub(controls.target);
+      const sph = new THREE.Spherical().setFromVector3(offset);
+      camTransition = {
+        azimuth: sph.theta + THREE.MathUtils.degToRad(deg),
+        polar: sph.phi,
+        dist: sph.radius,
+      };
+    }
+
+    // =========================================================================
+    // 5. GRUP KEPALA UTUH 3D (`face_head`) + PROFIL PARAMETRIK + GLTF HOOK
+    // =========================================================================
+    const headRoot = new THREE.Group();
+    headRoot.name = 'face_head';
+    scene.add(headRoot);
+
+    const proceduralHeadGroup = new THREE.Group();
+    proceduralHeadGroup.name = 'procedural_head';
+    headRoot.add(proceduralHeadGroup);
+
+    const gltfMountGroup = new THREE.Group();
+    gltfMountGroup.name = 'gltf_mount';
+    headRoot.add(gltfMountGroup);
+
+    const gltfLoader = new GLTFLoader();
+    let currentProfile = structuredClone(CHARACTER_PRESETS[0]);
+
+    // Canvas textures for skin (color + redness + age wrinkles + stubble + freckles)
+    const SKIN_SIZE = 1024;
+    const baseSkinCanvas = document.createElement('canvas');
+    baseSkinCanvas.width = SKIN_SIZE;
+    baseSkinCanvas.height = SKIN_SIZE;
+    const baseSkinCtx = baseSkinCanvas.getContext('2d');
+
+    const skinCanvas = document.createElement('canvas');
+    skinCanvas.width = SKIN_SIZE;
+    skinCanvas.height = SKIN_SIZE;
+    const skinCtx = skinCanvas.getContext('2d');
+
+    const maxAniso = renderer.capabilities.getMaxAnisotropy();
+    const skinTexture = new THREE.CanvasTexture(skinCanvas);
+    skinTexture.colorSpace = THREE.SRGBColorSpace;
+    skinTexture.anisotropy = maxAniso;
+
+    // Bump map for micro-pore & age dryness grain
+    const BUMP_SIZE = 512;
+    const bumpCanvas = document.createElement('canvas');
+    bumpCanvas.width = BUMP_SIZE;
+    bumpCanvas.height = BUMP_SIZE;
+    const bumpCtx = bumpCanvas.getContext('2d');
+    const bumpTexture = new THREE.CanvasTexture(bumpCanvas);
+    bumpTexture.anisotropy = maxAniso;
+
+    const skinMaterial = new THREE.MeshPhysicalMaterial({
+      map: skinTexture,
+      bumpMap: bumpTexture,
+      bumpScale: 0.014,
+      roughness: 0.56,
+      metalness: 0.0,
+      clearcoat: 0.12,
+      clearcoatRoughness: 0.65,
+      sheen: 0.34,
+      sheenRoughness: 0.72,
+      sheenColor: new THREE.Color(0xFFE0D4),
+    });
+
+    const hairMaterial = new THREE.MeshPhysicalMaterial({
+      color: currentProfile.hairColor,
+      roughness: 0.74,
+      metalness: 0.05,
+      sheen: 0.50,
+      sheenRoughness: 0.68,
+      sheenColor: new THREE.Color(0xE8D8CC),
+    });
+
+    const lashMaterial = new THREE.MeshStandardMaterial({
+      color: 0x221A18,
+      roughness: 0.65,
+      metalness: 0.0,
+    });
+
+    const browMaterial = new THREE.MeshStandardMaterial({
+      color: 0x3B2B23,
+      roughness: 0.78,
+      metalness: 0.0,
+    });
+
+    // Parametric anatomical deformation for full human head from normalized sphere unit vector (nx, ny, nz)
+    // Facing +Z, Top +Y, Right +X
+    function deformHeadPoint(nx, ny, nz, p, out) {
+      let x = nx * 0.96;
+      let y = ny * 1.24;
+      let z = nz * 1.04;
+
+      // Upper cranium slightly wider & fuller in back for realistic 360° silhouette
+      const crownMask = THREE.MathUtils.smoothstep(ny, 0.05, 0.75);
+      x *= 1.0 + 0.05 * crownMask;
+      z *= 1.0 + (nz < 0 ? 0.10 : 0.02) * crownMask;
+
+      // Forehead height control
+      if (ny > 0.15) {
+        y += (ny - 0.15) * (p.foreheadHeight - 1.0) * 0.34;
+      }
+
+      // Jaw & lower face taper
+      const jawMask = THREE.MathUtils.smoothstep(-ny, 0.0, 0.85);
+      const sideMask = Math.abs(nx);
+      x *= 1.0 - 0.19 * jawMask + (p.jawWidth - 1.0) * 0.18 * jawMask;
+      // Gently round skull underside under chin
+      if (ny < -0.58 && nz < 0.18) {
+        const under = THREE.MathUtils.smoothstep(-ny, 0.58, 1.0);
+        z += under * 0.10;
+      }
+
+      // Chin projection & width
+      const chinMask = gauss(nx, ny, 0, -0.78, 0.32 * p.chinWidth, 0.24);
+      z += 0.17 * chinMask * (nz > 0 ? 1 : 0);
+      y -= 0.08 * chinMask * (p.chinLength - 1.0) * 1.8;
+
+      // Facial front features only on +Z hemisphere
+      if (nz > 0) {
+        const front = Math.pow(nz, 0.75);
+
+        // Cheekbones & cheek fullness
+        const cheekL = gauss(nx, ny, -0.44, -0.10, 0.26, 0.24);
+        const cheekR = gauss(nx, ny,  0.44, -0.10, 0.26, 0.24);
+        const cheekPush = (0.095 + (p.cheekVolume - 1.0) * 0.18) * front;
+        z += (cheekL + cheekR) * cheekPush;
+        x += (cheekR - cheekL) * (p.cheekVolume - 1.0) * 0.06;
+
+        // Brow ridge subtle arch
+        z += 0.055 * gauss(nx, ny, 0, 0.31, 0.52, 0.11) * front;
+
+        // Shallow eye socket concavities so closed eyelids sit naturally
+        const sockL = gauss(nx, ny, -0.31, 0.15, 0.17, 0.10);
+        const sockR = gauss(nx, ny,  0.31, 0.15, 0.17, 0.10);
+        z -= 0.082 * (sockL + sockR) * front;
+
+        // Sculpted full nose: bridge -> tip -> alar wings -> nostrils recess
+        const nw = p.noseWidth;
+        const nl = p.noseLength;
+        const np = p.noseProjection;
+
+        const bridgeMask = THREE.MathUtils.smoothstep(ny, -0.18 - (nl - 1) * 0.12, 0.06) *
+                           (1 - THREE.MathUtils.smoothstep(ny, 0.16, 0.33));
+        const bridgeRidge = Math.exp(-(nx * nx) / (2 * Math.pow(0.088 * nw, 2)));
+        z += (0.145 + 0.09 * (1 - THREE.MathUtils.smoothstep(ny, -0.05, 0.26))) * bridgeMask * bridgeRidge * np;
+
+        const tipY = -0.16 - (nl - 1.0) * 0.14;
+        z += 0.245 * gauss(nx, ny, 0, tipY, 0.125 * nw, 0.105) * np;
+        // Alar wings (cuping hidung)
+        z += 0.125 * gauss(nx, ny, -0.135 * nw, tipY - 0.035, 0.085 * nw, 0.072) * np;
+        z += 0.125 * gauss(nx, ny,  0.135 * nw, tipY - 0.035, 0.085 * nw, 0.072) * np;
+        // Subtle nostril recesses under tip
+        z -= 0.058 * gauss(nx, ny, -0.085 * nw, tipY - 0.095, 0.045 * nw, 0.028);
+        z -= 0.058 * gauss(nx, ny,  0.085 * nw, tipY - 0.095, 0.045 * nw, 0.028);
+
+        // Soft philtrum & upper/lower lips
+        const lipY = -0.45 - (nl - 1.0) * 0.06;
+        z -= 0.018 * gauss(nx, ny, 0, lipY + 0.11, 0.045, 0.06);
+        z += 0.078 * gauss(nx, ny, 0, lipY + 0.04, 0.19, 0.045); // upper lip
+        z -= 0.032 * gauss(nx, ny, 0, lipY, 0.21, 0.018);        // mouth parting line
+        z += 0.082 * gauss(nx, ny, 0, lipY - 0.045, 0.18, 0.048); // lower lip
+        z -= 0.028 * gauss(nx, ny, 0, lipY - 0.12, 0.22, 0.045);  // labiomental groove
+
+        // Slight temple fullness softening near sides
+        z -= 0.02 * sideMask * crownMask;
+      }
+
+      out.set(x, y, z);
+    }
+
+    // Build reusable high-resolution head BufferGeometry + store unit base normals for instant morphing
+    const headGeo = new THREE.SphereGeometry(1, 76, 62);
+    const baseDirs = new Float32Array(headGeo.attributes.position.array.length);
+    for (let i = 0; i < headGeo.attributes.position.count; i++) {
+      const x = headGeo.attributes.position.getX(i);
+      const y = headGeo.attributes.position.getY(i);
+      const z = headGeo.attributes.position.getZ(i);
+      const len = Math.hypot(x, y, z) || 1;
+      baseDirs[i * 3] = x / len;
+      baseDirs[i * 3 + 1] = y / len;
+      baseDirs[i * 3 + 2] = z / len;
+    }
+
+    const headMesh = new THREE.Mesh(headGeo, skinMaterial);
+    headMesh.name = 'head_surface';
+    headMesh.castShadow = !isSoftwareGl;
+    headMesh.receiveShadow = !isSoftwareGl;
+    proceduralHeadGroup.add(headMesh);
+
+    // Sculpted neck & subtle upper shoulders bust (LatheGeometry so 360° views are complete)
+    const neckPts = [
+      new THREE.Vector2(0.46, -0.82),
+      new THREE.Vector2(0.43, -1.16),
+      new THREE.Vector2(0.46, -1.42),
+      new THREE.Vector2(0.68, -1.62),
+      new THREE.Vector2(1.16, -1.80),
+      new THREE.Vector2(1.24, -1.96),
+      new THREE.Vector2(1.18, -2.02),
+      new THREE.Vector2(0.01, -2.02),
+    ];
+    const neckGeo = new THREE.LatheGeometry(neckPts, 42);
+    const neckMat = new THREE.MeshPhysicalMaterial({
+      color: 0xE5BCA8,
+      roughness: 0.62,
+      metalness: 0.0,
+      sheen: 0.28,
+      sheenColor: new THREE.Color(0xFFE0D4),
+    });
+    const neckMesh = new THREE.Mesh(neckGeo, neckMat);
+    neckMesh.name = 'head_neck';
+    neckMesh.position.set(0, 0.02, -0.10);
+    neckMesh.castShadow = !isSoftwareGl;
+    neckMesh.receiveShadow = !isSoftwareGl;
+    proceduralHeadGroup.add(neckMesh);
+
+    // Subtle soft spa headband / towel drape base at bottom shoulder rim
+    const collarGeo = new THREE.TorusGeometry(1.10, 0.14, 14, 48);
+    collarGeo.rotateX(Math.PI / 2);
+    const collarMat = new THREE.MeshPhysicalMaterial({
+      color: 0xF5F1ED,
+      roughness: 0.94,
+      metalness: 0.0,
+      sheen: 0.65,
+      sheenColor: new THREE.Color(0xFFFFFF),
+    });
+    const collarMesh = new THREE.Mesh(collarGeo, collarMat);
+    collarMesh.scale.set(1.06, 0.72, 0.76);
+    collarMesh.position.set(0, -1.86, -0.06);
+    proceduralHeadGroup.add(collarMesh);
+
+    // Left & Right sculpted Ears
+    const earsGroup = new THREE.Group();
+    earsGroup.name = 'head_ears';
+    function buildEar(side) {
+      const earG = new THREE.Group();
+      const outer = new THREE.Mesh(
+        new THREE.TorusGeometry(0.20, 0.055, 10, 22, Math.PI * 1.45),
+        neckMat
+      );
+      outer.rotation.z = side > 0 ? -0.45 : Math.PI - 1.1;
+      outer.rotation.y = side > 0 ? 0.35 : -0.35;
+      outer.scale.set(0.66, 1.12, 0.65);
+      earG.add(outer);
+
+      const lobe = new THREE.Mesh(new THREE.SphereGeometry(0.115, 14, 12), neckMat);
+      lobe.scale.set(0.55, 0.98, 0.66);
+      lobe.position.set(side * -0.02, -0.17, 0.02);
+      earG.add(lobe);
+
+      const plate = new THREE.Mesh(new THREE.SphereGeometry(0.15, 14, 12), neckMat);
+      plate.scale.set(0.45, 0.98, 0.65);
+      plate.position.set(side * -0.02, -0.01, -0.01);
+      earG.add(plate);
+
+      earG.position.set(side * 0.94, 0.0, -0.08);
+      return earG;
+    }
+    earsGroup.add(buildEar(-1));
+    earsGroup.add(buildEar(1));
+    proceduralHeadGroup.add(earsGroup);
+
+    // Closed serene eyelids + upper eyelashes + brows (repositioned to match head profile)
+    const featuresGroup = new THREE.Group();
+    featuresGroup.name = 'head_features';
+    proceduralHeadGroup.add(featuresGroup);
+
+    const eyelidMeshes = [];
+    const lashMeshes = [];
+    const browMeshes = [];
+
+    for (const side of [-1, 1]) {
+      const lid = new THREE.Mesh(new THREE.SphereGeometry(0.15, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.6), neckMat);
+      lid.scale.set(1.16, 0.56, 0.68);
+      featuresGroup.add(lid);
+      eyelidMeshes.push({ mesh: lid, side });
+
+      const lashCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-0.155, 0.02, 0.02),
+        new THREE.Vector3(-0.055, -0.032, 0.085),
+        new THREE.Vector3(0.055, -0.032, 0.085),
+        new THREE.Vector3(0.155, 0.018, 0.02),
+      ]);
+      const lash = new THREE.Mesh(new THREE.TubeGeometry(lashCurve, 18, 0.013, 6, false), lashMaterial);
+      featuresGroup.add(lash);
+      lashMeshes.push({ mesh: lash, side });
+
+      const browCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(side * -0.15, -0.01, 0.02),
+        new THREE.Vector3(side * 0.00, 0.036, 0.055),
+        new THREE.Vector3(side * 0.165, 0.006, -0.02),
+      ]);
+      const brow = new THREE.Mesh(new THREE.TubeGeometry(browCurve, 18, 0.026, 7, false), browMaterial);
+      featuresGroup.add(brow);
+      browMeshes.push({ mesh: brow, side });
+    }
+
+    // Procedural Hair Group (6 distinct styles covering bob, layered, bun, buzz, receding/balding, silver short)
+    const hairGroup = new THREE.Group();
+    hairGroup.name = 'head_hair';
+    proceduralHeadGroup.add(hairGroup);
+
+    function clearGroup(g) {
+      while (g.children.length > 0) {
+        const c = g.children[0];
+        if (c.geometry) c.geometry.dispose();
+        g.remove(c);
+      }
+    }
+
+    function buildHair(style, colorHex, foreheadH) {
+      clearGroup(hairGroup);
+      hairMaterial.color.setHex(colorHex);
+      const liftY = 0.06 + (foreheadH - 1.0) * 0.14;
+
+      if (style === 'bob_soft') {
+        const cap = new THREE.Mesh(new THREE.SphereGeometry(1.09, 32, 24, 0, Math.PI * 2, 0, Math.PI * 0.62), hairMaterial);
+        cap.scale.set(0.98, 1.18, 1.06);
+        cap.position.set(0, 0.14 + liftY * 0.4, -0.09);
+        cap.rotation.x = -0.32;
+        hairGroup.add(cap);
+
+        // Soft side curtains framing cheeks
+        for (const s of [-1, 1]) {
+          const panel = new THREE.Mesh(new THREE.CapsuleGeometry(0.28, 0.88, 10, 16), hairMaterial);
+          panel.scale.set(0.58, 1.0, 1.18);
+          panel.position.set(s * 0.90, -0.18, -0.22);
+          panel.rotation.z = s * -0.12;
+          hairGroup.add(panel);
+        }
+        // Soft forehead bangs
+        for (let i = -2; i <= 2; i++) {
+          const bang = new THREE.Mesh(new THREE.SphereGeometry(0.21, 14, 10), hairMaterial);
+          bang.scale.set(0.95, 0.82, 0.45);
+          bang.position.set(i * 0.21, 0.84 + liftY * 0.2, 0.68 - Math.abs(i) * 0.07);
+          bang.rotation.z = i * -0.16;
+          hairGroup.add(bang);
+        }
+      } else if (style === 'short_layered') {
+        const cap = new THREE.Mesh(new THREE.SphereGeometry(1.08, 32, 22, 0, Math.PI * 2, 0, Math.PI * 0.56), hairMaterial);
+        cap.scale.set(0.98, 1.16, 1.07);
+        cap.position.set(0, 0.18 + liftY * 0.4, -0.08);
+        cap.rotation.x = -0.34;
+        hairGroup.add(cap);
+        for (let i = -2; i <= 2; i++) {
+          const tuft = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.44, 10), hairMaterial);
+          tuft.position.set(i * 0.22, 0.95 + liftY * 0.2, 0.60 - Math.abs(i) * 0.08);
+          tuft.rotation.set(Math.PI * 0.62, 0, i * -0.22);
+          hairGroup.add(tuft);
+        }
+      } else if (style === 'wavy_bun') {
+        const cap = new THREE.Mesh(new THREE.SphereGeometry(1.06, 32, 22, 0, Math.PI * 2, 0, Math.PI * 0.56), hairMaterial);
+        cap.scale.set(0.98, 1.14, 1.05);
+        cap.position.set(0, 0.16 + liftY * 0.4, -0.12);
+        cap.rotation.x = -0.44;
+        hairGroup.add(cap);
+        // Sleek low bun at back of skull (visible when rotating 360°!)
+        const bun = new THREE.Mesh(new THREE.SphereGeometry(0.42, 22, 18), hairMaterial);
+        bun.position.set(0, -0.18, -1.14);
+        hairGroup.add(bun);
+        const tie = new THREE.Mesh(
+          new THREE.TorusGeometry(0.24, 0.045, 10, 24),
+          new THREE.MeshStandardMaterial({ color: 0x1B7A6E, roughness: 0.5 })
+        );
+        tie.position.set(0, -0.18, -0.92);
+        hairGroup.add(tie);
+      } else if (style === 'buzz_crop') {
+        const cap = new THREE.Mesh(new THREE.SphereGeometry(1.045, 32, 20, 0, Math.PI * 2, 0, Math.PI * 0.52), hairMaterial);
+        cap.scale.set(0.98, 1.16, 1.06);
+        cap.position.set(0, 0.16 + liftY * 0.4, -0.12);
+        cap.rotation.x = -0.36;
+        hairGroup.add(cap);
+      } else if (style === 'balding_side') {
+        // Receding crown with natural horseshoe side-and-back wrap
+        const wrap = new THREE.Mesh(
+          new THREE.TorusGeometry(0.76, 0.25, 14, 34, Math.PI * 1.18),
+          hairMaterial
+        );
+        wrap.position.set(0, 0.22, -0.26);
+        wrap.rotation.x = Math.PI * 0.54;
+        wrap.rotation.z = Math.PI * 0.91;
+        wrap.scale.set(1.02, 0.98, 1.35);
+        hairGroup.add(wrap);
+        const backPatch = new THREE.Mesh(new THREE.SphereGeometry(0.78, 22, 18), hairMaterial);
+        backPatch.scale.set(1.05, 0.85, 0.72);
+        backPatch.position.set(0, 0.08, -0.68);
+        hairGroup.add(backPatch);
+      } else if (style === 'silver_short') {
+        const cap = new THREE.Mesh(new THREE.SphereGeometry(1.07, 32, 22, 0, Math.PI * 2, 0, Math.PI * 0.54), hairMaterial);
+        cap.scale.set(0.97, 1.15, 1.06);
+        cap.position.set(0, 0.18 + liftY * 0.4, -0.11);
+        cap.rotation.x = -0.40;
+        hairGroup.add(cap);
+        for (let i = -2; i <= 2; i++) {
+          const ridge = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.52, 6, 10), hairMaterial);
+          ridge.position.set(i * 0.18, 1.02 + liftY * 0.2, 0.06);
+          ridge.rotation.x = Math.PI * 0.44;
+          ridge.rotation.z = i * 0.12;
+          hairGroup.add(ridge);
+        }
+      }
+    }
+
+    // =========================================================================
+    // 6. GENERATOR TEKSTUR KULIT PARAMETRIK (USIA, KERUTAN, JANGGUT, FRECKLES, MERAH)
+    // =========================================================================
+    function getSkinTone(id) {
+      return SKIN_TONES.find((t) => t.id === id) || SKIN_TONES[0];
+    }
+
+    // Convert normalized spherical direction (on +Z front) to Three.js SphereGeometry UV
+    function dirToSphereUV(nx, ny, nz) {
+      const phi = Math.acos(THREE.MathUtils.clamp(ny, -1, 1));
+      const theta = Math.atan2(nx, nz); // 0 at +Z front
+      // In Three.js SphereGeometry: +Z is around u = 0.75 (wait: x=-cos(u*2pi)*sin(phi), z=sin(u*2pi)*sin(phi))
+      const u = ((Math.atan2(nx, -nz) + Math.PI) / (2 * Math.PI) + 0.75) % 1;
+      const v = 1 - phi / Math.PI;
+      return { u, v };
+    }
+
+    function uvToCanvasXY(u, v, size = SKIN_SIZE) {
+      return { x: u * size, y: (1 - v) * size };
+    }
+
+    // Exact UV where SphereGeometry places vertex (0,0,1) -> compute once from geometry directly!
+    function getSphereFaceCenterU() {
+      let bestU = 0.5;
+      let maxZ = -99;
+      for (let i = 0; i < headGeo.attributes.position.count; i++) {
+        const z = baseDirs[i * 3 + 2];
+        const y = baseDirs[i * 3 + 1];
+        if (Math.abs(y) < 0.05 && z > maxZ) {
+          maxZ = z;
+          bestU = headGeo.attributes.uv.getX(i);
+        }
+      }
+      return bestU;
+    }
+    const FACE_CENTER_U = getSphereFaceCenterU();
+
+    function faceLocalToUV(fx, fy) {
+      // In Three.js SphereGeometry (+Z at u=0.75), +X moves in the -u direction
+      const fz = Math.max(0.2, Math.sqrt(Math.max(0.05, 1 - fx * fx - fy * fy)));
+      const u = (FACE_CENTER_U - Math.atan2(fx, fz) / (2 * Math.PI) + 2) % 1;
+      const v = 1 - Math.acos(THREE.MathUtils.clamp(fy, -1, 1)) / Math.PI;
+      return { u, v };
+    }
+
+    function paintBaseSkinTexture(profile) {
+      const tone = getSkinTone(profile.skinId);
+      const rng = mulberry32(4109 + profile.id.length * 91);
+
+      baseSkinCtx.fillStyle = tone.base;
+      baseSkinCtx.fillRect(0, 0, SKIN_SIZE, SKIN_SIZE);
+
+      // Gentle vertical skin tone gradient (slightly warmer/richer at jaw & neck)
+      const grad = baseSkinCtx.createLinearGradient(0, 0, 0, SKIN_SIZE);
+      grad.addColorStop(0.0, tone.base);
+      grad.addColorStop(0.55, tone.base);
+      grad.addColorStop(0.85, tone.shade);
+      grad.addColorStop(1.0, tone.shade);
+      baseSkinCtx.globalAlpha = 0.25;
+      baseSkinCtx.fillStyle = grad;
+      baseSkinCtx.fillRect(0, 0, SKIN_SIZE, SKIN_SIZE);
+      baseSkinCtx.globalAlpha = 1;
+
+      const drawSoftSpot = (u, v, rx, ry, color, rot = 0) => {
+        const pt = uvToCanvasXY(u, v);
+        baseSkinCtx.save();
+        baseSkinCtx.translate(pt.x, pt.y);
+        baseSkinCtx.rotate(rot);
+        baseSkinCtx.scale(1, ry / rx);
+        const g = baseSkinCtx.createRadialGradient(0, 0, rx * 0.08, 0, 0, rx);
+        g.addColorStop(0, color);
+        g.addColorStop(1, 'rgba(0,0,0,0)');
+        baseSkinCtx.fillStyle = g;
+        baseSkinCtx.beginPath();
+        baseSkinCtx.arc(0, 0, rx, 0, Math.PI * 2);
+        baseSkinCtx.fill();
+        baseSkinCtx.restore();
+      };
+
+      // Natural rosy cheeks & nose tip warmth
+      const bAlpha = profile.blushStrength;
+      const cL = faceLocalToUV(-0.42, -0.09);
+      const cR = faceLocalToUV(0.42, -0.09);
+      drawSoftSpot(cL.u, cL.v, 54, 42, tone.blush + Math.round(bAlpha * 255).toString(16).padStart(2, '0'));
+      drawSoftSpot(cR.u, cR.v, 54, 42, tone.blush + Math.round(bAlpha * 255).toString(16).padStart(2, '0'));
+
+      const tipUV = faceLocalToUV(0, -0.17 - (profile.noseLength - 1) * 0.14);
+      drawSoftSpot(tipUV.u, tipUV.v, 28, 22, tone.blush + '38');
+
+      // Subtle nostril shadow cavities
+      const nl = faceLocalToUV(-0.085 * profile.noseWidth, -0.255 - (profile.noseLength - 1) * 0.14);
+      const nr = faceLocalToUV( 0.085 * profile.noseWidth, -0.255 - (profile.noseLength - 1) * 0.14);
+      drawSoftSpot(nl.u, nl.v, 9.5, 6.2, 'rgba(58, 30, 24, 0.85)', -0.22);
+      drawSoftSpot(nr.u, nr.v, 9.5, 6.2, 'rgba(58, 30, 24, 0.85)', 0.22);
+
+      // Soft sculpted lips painted at exact lip UV
+      const lipY = -0.45 - (profile.noseLength - 1) * 0.06;
+      const lipUV = faceLocalToUV(0, lipY);
+      const lp = uvToCanvasXY(lipUV.u, lipUV.v);
+      baseSkinCtx.save();
+      baseSkinCtx.translate(lp.x, lp.y);
+      baseSkinCtx.fillStyle = profile.lipColor;
+      // Upper lip cupid bow
+      baseSkinCtx.beginPath();
+      baseSkinCtx.ellipse(0, -6, 30, 9.5, 0, Math.PI, 0, false);
+      baseSkinCtx.quadraticCurveTo(14, 0, 0, -2);
+      baseSkinCtx.quadraticCurveTo(-14, 0, -30, -6);
+      baseSkinCtx.fill();
+      // Lower lip
+      baseSkinCtx.beginPath();
+      baseSkinCtx.ellipse(0, 7, 26, 10.5, 0, 0, Math.PI * 2);
+      baseSkinCtx.fill();
+      // Crisp gentle mouth parting line
+      baseSkinCtx.strokeStyle = 'rgba(72, 34, 30, 0.52)';
+      baseSkinCtx.lineWidth = 2.4;
+      baseSkinCtx.beginPath();
+      baseSkinCtx.moveTo(-29, -1);
+      baseSkinCtx.quadraticCurveTo(0, 3.2, 29, -1);
+      baseSkinCtx.stroke();
+      baseSkinCtx.restore();
+
+      // Subtle freckles across nose bridge & inner cheeks
+      if (profile.freckles > 0.05) {
+        const count = Math.floor(profile.freckles * 110);
+        for (let i = 0; i < count; i++) {
+          const fx = (rng() - 0.5) * 0.92;
+          const fy = -0.22 + rng() * 0.26;
+          const fuv = faceLocalToUV(fx, fy);
+          const fp = uvToCanvasXY(fuv.u, fuv.v);
+          baseSkinCtx.fillStyle = `rgba(138, 86, 62, ${(0.18 + rng() * 0.25) * profile.freckles})`;
+          baseSkinCtx.beginPath();
+          baseSkinCtx.arc(fp.x, fp.y, 1.2 + rng() * 1.4, 0, Math.PI * 2);
+          baseSkinCtx.fill();
+        }
+      }
+
+      // Subtle beard stubble shadow around chin/jaw for Dewasa Laki-laki / masculine profiles
+      if (profile.stubble > 0.02) {
+        const chinUV = faceLocalToUV(0, -0.72);
+        drawSoftSpot(chinUV.u, chinUV.v, 58, 34, `rgba(48, 42, 40, ${(0.28 * profile.stubble).toFixed(3)})`);
+        const stCount = Math.floor(profile.stubble * 650);
+        for (let i = 0; i < stCount; i++) {
+          const sx = (rng() - 0.5) * 0.62;
+          const sy = -0.84 + rng() * 0.34;
+          if (Math.abs(sx) < 0.20 && sy > -0.52) continue;
+          const suv = faceLocalToUV(sx, sy);
+          const sp = uvToCanvasXY(suv.u, suv.v);
+          baseSkinCtx.fillStyle = `rgba(38, 33, 30, ${0.14 + rng() * 0.16})`;
+          baseSkinCtx.fillRect(sp.x, sp.y, 1.2, 1.5);
+        }
+      }
+
+      // Age wrinkles: forehead horizontal lines, nasolabial smile lines, crow's feet
+      if (profile.wrinkles > 0.08) {
+        const wAlpha = Math.min(0.68, profile.wrinkles * 0.56);
+        baseSkinCtx.strokeStyle = `rgba(116, 72, 58, ${wAlpha.toFixed(3)})`;
+        baseSkinCtx.lineCap = 'round';
+
+        // Forehead lines
+        const numFore = profile.wrinkles > 0.65 ? 4 : 3;
+        for (let i = 0; i < numFore; i++) {
+          const fy = 0.44 + i * 0.085;
+          const uvL = faceLocalToUV(-0.34, fy);
+          const uvM = faceLocalToUV(0, fy + 0.015);
+          const uvR = faceLocalToUV(0.34, fy);
+          const pL = uvToCanvasXY(uvL.u, uvL.v);
+          const pM = uvToCanvasXY(uvM.u, uvM.v);
+          const pR = uvToCanvasXY(uvR.u, uvR.v);
+          baseSkinCtx.lineWidth = 1.4 + profile.wrinkles * 1.4;
+          baseSkinCtx.beginPath();
+          baseSkinCtx.moveTo(pL.x, pL.y);
+          baseSkinCtx.quadraticCurveTo(pM.x, pM.y - 4, pR.x, pR.y);
+          baseSkinCtx.stroke();
+        }
+
+        // Nasolabial smile lines
+        for (const s of [-1, 1]) {
+          const top = uvToCanvasXY(...Object.values(faceLocalToUV(s * 0.16, -0.22)));
+          const mid = uvToCanvasXY(...Object.values(faceLocalToUV(s * 0.27, -0.40)));
+          const bot = uvToCanvasXY(...Object.values(faceLocalToUV(s * 0.28, -0.58)));
+          baseSkinCtx.lineWidth = 1.6 + profile.wrinkles * 1.5;
+          baseSkinCtx.beginPath();
+          baseSkinCtx.moveTo(top.x, top.y);
+          baseSkinCtx.quadraticCurveTo(mid.x, mid.y, bot.x, bot.y);
+          baseSkinCtx.stroke();
+        }
+
+        // Crow's feet around outer eye corners
+        if (profile.wrinkles > 0.32) {
+          for (const s of [-1, 1]) {
+            const c = uvToCanvasXY(...Object.values(faceLocalToUV(s * 0.46, 0.14)));
+            baseSkinCtx.lineWidth = 1.2 + profile.wrinkles * 0.9;
+            for (const ang of [-0.36, 0, 0.36]) {
+              baseSkinCtx.beginPath();
+              baseSkinCtx.moveTo(c.x, c.y);
+              baseSkinCtx.lineTo(c.x + s * Math.cos(ang) * 18, c.y + Math.sin(ang) * 14);
+              baseSkinCtx.stroke();
+            }
+          }
+        }
+      }
+
+      // Micro skin grain + age dryness
+      const grainCount = 4500 + Math.floor(profile.dryness * 3500);
+      for (let i = 0; i < grainCount; i++) {
+        const px = rng() * SKIN_SIZE;
+        const py = rng() * SKIN_SIZE;
+        const r = 0.6 + rng() * 1.3;
+        baseSkinCtx.fillStyle = rng() < 0.55
+          ? `rgba(145, 98, 82, ${0.025 + profile.dryness * 0.045})`
+          : `rgba(255, 244, 236, ${0.03 + profile.dryness * 0.03})`;
+        baseSkinCtx.beginPath();
+        baseSkinCtx.arc(px, py, r, 0, Math.PI * 2);
+        baseSkinCtx.fill();
+      }
+
+      // Sync bump map texture for tactile skin roughness / dryness
+      bumpCtx.fillStyle = '#808080';
+      bumpCtx.fillRect(0, 0, BUMP_SIZE, BUMP_SIZE);
+      const bRng = mulberry32(99104 + Math.floor(profile.dryness * 100));
+      const bDots = 5500 + Math.floor(profile.dryness * 6000);
+      for (let i = 0; i < bDots; i++) {
+        const bx = bRng() * BUMP_SIZE;
+        const by = bRng() * BUMP_SIZE;
+        const v = bRng() < 0.52 ? 84 + Math.floor(bRng() * 28) : 140 + Math.floor(bRng() * 34);
+        bumpCtx.fillStyle = `rgba(${v},${v},${v},${0.26 + profile.dryness * 0.24})`;
+        bumpCtx.beginPath();
+        bumpCtx.arc(bx, by, 0.7 + bRng() * 1.3, 0, Math.PI * 2);
+        bumpCtx.fill();
+      }
+      bumpTexture.needsUpdate = true;
+      skinMaterial.roughness = 0.52 + profile.dryness * 0.22;
+      skinMaterial.bumpScale = 0.011 + profile.dryness * 0.018;
+
+      // Sync neck/ear tone
+      neckMat.color.set(tone.base).lerp(new THREE.Color(tone.shade), 0.16);
+      neckMat.roughness = 0.56 + profile.dryness * 0.18;
+
+      skinDirty = true;
+    }
+
+    // Dynamic redness decals
+    const rednessMarks = [];
+    let skinDirty = false;
+    let lastSkinUpload = 0;
+
+    function addRednessAtUV(uv, radius = 0.042, strength = 0.52, duration = 6.2) {
+      rednessMarks.push({
+        u: (uv.x + 1) % 1,
+        v: THREE.MathUtils.clamp(uv.y, 0.08, 0.92),
+        radius,
+        strength,
+        age: 0,
+        duration,
+      });
+      if (rednessMarks.length > 32) rednessMarks.shift();
+      skinDirty = true;
+    }
+
+    function calmRednessNearUV(uv, radius = 0.09, boostSec = 2.6) {
+      for (let i = 0; i < rednessMarks.length; i++) {
+        const m = rednessMarks[i];
+        let du = Math.abs(m.u - uv.x);
+        if (du > 0.5) du = 1 - du;
+        const dv = Math.abs(m.v - uv.y);
+        if (Math.hypot(du, dv) <= radius) {
+          m.age += boostSec;
+          skinDirty = true;
+        }
+      }
+    }
+
+    function updateRednessCanvas(dt, nowMs) {
+      for (let i = rednessMarks.length - 1; i >= 0; i--) {
+        rednessMarks[i].age += dt;
+        skinDirty = true;
+        if (rednessMarks[i].age >= rednessMarks[i].duration) {
+          rednessMarks.splice(i, 1);
+        }
+      }
+      if (!skinDirty) return;
+      if (nowMs - lastSkinUpload < (isSoftwareGl ? 90 : 32)) return;
+      lastSkinUpload = nowMs;
+      skinDirty = false;
+
+      skinCtx.drawImage(baseSkinCanvas, 0, 0);
+      for (let i = 0; i < rednessMarks.length; i++) {
+        const m = rednessMarks[i];
+        const t = m.age / m.duration;
+        const fade = t < 0.08 ? t / 0.08 : Math.pow(1 - (t - 0.08) / 0.92, 1.45);
+        const alpha = m.strength * fade;
+        if (alpha <= 0.01) continue;
+
+        const pt = uvToCanvasXY(m.u, m.v);
+        const rad = m.radius * SKIN_SIZE;
+        const g = skinCtx.createRadialGradient(pt.x, pt.y, rad * 0.06, pt.x, pt.y, rad);
+        g.addColorStop(0, `rgba(216, 62, 74, ${alpha.toFixed(3)})`);
+        g.addColorStop(0.55, `rgba(222, 86, 94, ${(alpha * 0.52).toFixed(3)})`);
+        g.addColorStop(1, 'rgba(222, 86, 94, 0)');
+        skinCtx.fillStyle = g;
+        skinCtx.beginPath();
+        skinCtx.arc(pt.x, pt.y, rad, 0, Math.PI * 2);
+        skinCtx.fill();
+      }
+      skinTexture.needsUpdate = true;
+    }
+
+    // =========================================================================
+    // 7. 40 TITIK PORI (NOSE 16, FOREHEAD 10, CHEEK 8, CHIN 6) + `plug_strand`
+    // =========================================================================
+    const PORE_SPECS = [
+      // NOSE (16 pori)
+      { nx: -0.04, ny: 0.14, zone: 'nose' }, { nx: 0.04, ny: 0.13, zone: 'nose' },
+      { nx: 0.00, ny: 0.05, zone: 'nose' }, { nx: -0.06, ny: 0.01, zone: 'nose' },
+      { nx: 0.06, ny: 0.00, zone: 'nose' }, { nx: -0.03, ny: -0.08, zone: 'nose' },
+      { nx: 0.04, ny: -0.09, zone: 'nose' }, { nx: -0.07, ny: -0.14, zone: 'nose' },
+      { nx: 0.07, ny: -0.14, zone: 'nose' }, { nx: 0.00, ny: -0.17, zone: 'nose' },
+      { nx: -0.12, ny: -0.16, zone: 'nose' }, { nx: 0.12, ny: -0.16, zone: 'nose' },
+      { nx: -0.16, ny: -0.20, zone: 'nose' }, { nx: 0.16, ny: -0.20, zone: 'nose' },
+      { nx: -0.10, ny: -0.21, zone: 'nose' }, { nx: 0.10, ny: -0.21, zone: 'nose' },
+
+      // FOREHEAD / T-ZONE (10 pori)
+      { nx: -0.22, ny: 0.56, zone: 'forehead' }, { nx: -0.07, ny: 0.59, zone: 'forehead' },
+      { nx: 0.09, ny: 0.58, zone: 'forehead' },  { nx: 0.24, ny: 0.55, zone: 'forehead' },
+      { nx: -0.18, ny: 0.46, zone: 'forehead' }, { nx: -0.04, ny: 0.48, zone: 'forehead' },
+      { nx: 0.08, ny: 0.47, zone: 'forehead' },  { nx: 0.20, ny: 0.45, zone: 'forehead' },
+      { nx: -0.08, ny: 0.36, zone: 'forehead' }, { nx: 0.08, ny: 0.36, zone: 'forehead' },
+
+      // INNER CHEEKS (8 pori)
+      { nx: -0.34, ny: -0.06, zone: 'cheek' }, { nx: -0.44, ny: -0.13, zone: 'cheek' },
+      { nx: -0.32, ny: -0.20, zone: 'cheek' }, { nx: -0.42, ny: -0.26, zone: 'cheek' },
+      { nx: 0.34, ny: -0.06, zone: 'cheek' },  { nx: 0.44, ny: -0.13, zone: 'cheek' },
+      { nx: 0.32, ny: -0.20, zone: 'cheek' },  { nx: 0.42, ny: -0.26, zone: 'cheek' },
+
+      // CHIN (6 pori)
+      { nx: -0.12, ny: -0.68, zone: 'chin' }, { nx: 0.00, ny: -0.66, zone: 'chin' },
+      { nx: 0.12, ny: -0.68, zone: 'chin' },  { nx: -0.09, ny: -0.76, zone: 'chin' },
+      { nx: 0.02, ny: -0.78, zone: 'chin' },  { nx: 0.11, ny: -0.75, zone: 'chin' },
+    ];
+
+    const sharedCraterGeo = new THREE.CircleGeometry(0.026, 16);
+    const sharedRimGeo = new THREE.TorusGeometry(0.028, 0.006, 7, 16);
+    const sharedCapGeo = new THREE.SphereGeometry(0.019, 12, 10);
+    const sharedGlowGeo = new THREE.RingGeometry(0.020, 0.048, 18);
+
+    const poresGroup = new THREE.Group();
+    poresGroup.name = 'pores_group';
+    proceduralHeadGroup.add(poresGroup);
+
+    const pores = [];
+    const _upZ = new THREE.Vector3(0, 0, 1);
+    const _pTmp = new THREE.Vector3();
+    const _pTmpX = new THREE.Vector3();
+    const _pTmpY = new THREE.Vector3();
+
+    function createPlugStrandGeometry(seed, scale) {
+      const rng = mulberry32(seed);
+      const len = (0.24 + rng() * 0.16) * scale;
+      const sx = (rng() - 0.5) * 0.13;
+      const sy = -0.05 - rng() * 0.09;
+      const curve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, 0, -0.02),
+        new THREE.Vector3(sx * 0.25, sy * 0.18, len * 0.30),
+        new THREE.Vector3(sx * 0.85, sy * 0.55, len * 0.65),
+        new THREE.Vector3(sx * 1.15, sy - 0.05, len),
+      ]);
+      const tSeg = 18;
+      const rSeg = 8;
+      const geo = new THREE.TubeGeometry(curve, tSeg, 0.016, rSeg, false);
+      const pa = geo.attributes.position;
+      const cp = new THREE.Vector3();
+      const vx = new THREE.Vector3();
+      for (let i = 0; i <= tSeg; i++) {
+        const t = i / tSeg;
+        curve.getPointAt(t, cp);
+        const taper = 1.05 * (1 - t * 0.5) + Math.sin(t * Math.PI) * 0.2;
+        for (let j = 0; j <= rSeg; j++) {
+          const id = i * (rSeg + 1) + j;
+          vx.fromBufferAttribute(pa, id).sub(cp).multiplyScalar(taper).add(cp);
+          pa.setXYZ(id, vx.x, vx.y, vx.z);
+        }
+      }
+      pa.needsUpdate = true;
+      geo.computeVertexNormals();
+      return geo;
+    }
+
+    PORE_SPECS.forEach((spec, idx) => {
+      const rng = mulberry32(8100 + idx * 71);
+      const baseScale = 0.85 + rng() * 0.32;
+      const group = new THREE.Group();
+      group.name = `pore_${idx}`;
+
+      const craterMat = new THREE.MeshStandardMaterial({
+        color: 0x3D211A,
+        roughness: 0.92,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      });
+      const craterMesh = new THREE.Mesh(sharedCraterGeo, craterMat);
+      craterMesh.position.z = 0.002;
+      group.add(craterMesh);
+
+      const rimMat = new THREE.MeshStandardMaterial({
+        color: 0xCEA08D,
+        roughness: 0.62,
+      });
+      const rimMesh = new THREE.Mesh(sharedRimGeo, rimMat);
+      rimMesh.position.z = 0.003;
+      group.add(rimMesh);
+
+      const capMat = new THREE.MeshPhysicalMaterial({
+        color: new THREE.Color(0x523624).lerp(new THREE.Color(0x8C6B4A), rng() * 0.45),
+        roughness: 0.35,
+        clearcoat: 0.24,
+      });
+      const capMesh = new THREE.Mesh(sharedCapGeo, capMat);
+      capMesh.position.z = 0.004;
+      group.add(capMesh);
+
+      const strandMat = new THREE.MeshPhysicalMaterial({
+        color: new THREE.Color(0xEFE3B8).lerp(new THREE.Color(0xDBC58A), rng() * 0.6),
+        roughness: 0.38,
+        clearcoat: 0.2,
+        sheen: 0.25,
+        sheenColor: new THREE.Color(0xFFF6D6),
+      });
+      const strandMesh = new THREE.Mesh(createPlugStrandGeometry(900 + idx * 29, baseScale), strandMat);
+      strandMesh.name = 'plug_strand';
+      strandMesh.position.z = -0.005;
+      strandMesh.scale.set(0.01, 0.01, 0.01);
+      strandMesh.visible = false;
+      group.add(strandMesh);
+
+      const glowMat = new THREE.MeshBasicMaterial({
+        color: 0x7CE3D3,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const glowMesh = new THREE.Mesh(sharedGlowGeo, glowMat);
+      glowMesh.position.z = 0.008;
+      group.add(glowMesh);
+
+      poresGroup.add(group);
+
+      pores.push({
+        id: idx,
+        zone: spec.zone,
+        nx: spec.nx,
+        ny: spec.ny,
+        baseScale,
+        sizeScale: baseScale,
+        pos: new THREE.Vector3(),
+        normal: new THREE.Vector3(0, 0, 1),
+        uv: new THREE.Vector2(),
+        status: 'active', // 'active' | 'loosened' | 'extracted' | 'cleaned'
+        group,
+        craterMesh,
+        craterMat,
+        rimMesh,
+        rimMat,
+        capMesh,
+        strandMesh,
+        glowMesh,
+        glowMat,
+        extractVal: 0,
+        extractVel: 0,
+        cleanAnim: 0,
+        glowLife: 0,
+        wobblePhase: rng() * Math.PI * 2,
+      });
+    });
+
+    // Apply parametric profile to head mesh, ears, closed eyelids, brows, hair, skin texture, and all 40 pores!
+    function applyCharacterProfile(profile) {
+      currentProfile = profile;
+
+      // 1) Morph full head vertex positions
+      const pa = headGeo.attributes.position;
+      const out = _pTmp;
+      for (let i = 0; i < pa.count; i++) {
+        deformHeadPoint(baseDirs[i * 3], baseDirs[i * 3 + 1], baseDirs[i * 3 + 2], profile, out);
+        pa.setXYZ(i, out.x, out.y, out.z);
+      }
+      pa.needsUpdate = true;
+      headGeo.computeVertexNormals();
+      headGeo.computeBoundingSphere();
+
+      // 2) Position ears flush with temples
+      earsGroup.children[0].position.x = -0.94 - (profile.jawWidth - 1) * 0.06;
+      earsGroup.children[1].position.x =  0.94 + (profile.jawWidth - 1) * 0.06;
+
+      // 3) Reposition closed eyelids, lashes, and eyebrows on morphed face
+      eyelidMeshes.forEach(({ mesh, side }) => {
+        const nz = Math.sqrt(Math.max(0.1, 1 - 0.31 * 0.31 - 0.15 * 0.15));
+        deformHeadPoint(side * 0.31, 0.15, nz, profile, out);
+        mesh.position.copy(out).add(new THREE.Vector3(0, -0.01, -0.01));
+      });
+      lashMeshes.forEach(({ mesh, side }) => {
+        const nz = Math.sqrt(Math.max(0.1, 1 - 0.31 * 0.31 - 0.15 * 0.15));
+        deformHeadPoint(side * 0.31, 0.135, nz, profile, out);
+        mesh.position.copy(out).add(new THREE.Vector3(0, -0.01, 0.015));
+      });
+      browMaterial.color.set(profile.browColor);
+      browMeshes.forEach(({ mesh, side }) => {
+        const nz = Math.sqrt(Math.max(0.1, 1 - 0.31 * 0.31 - 0.30 * 0.30));
+        deformHeadPoint(side * 0.31, 0.31, nz, profile, out);
+        mesh.position.copy(out).add(new THREE.Vector3(0, 0.0, 0.0));
+        mesh.scale.set(1.0, profile.browThickness, profile.browThickness);
+      });
+
+      // 4) Rebuild hair style
+      buildHair(profile.hairStyle, profile.hairColor, profile.foreheadHeight);
+
+      // 5) Repaint dynamic skin CanvasTexture
+      paintBaseSkinTexture(profile);
+
+      // 6) Project every single one of the 40 pores flush onto the morphed surface with exact normal
+      const eps = 0.018;
+      for (let i = 0; i < pores.length; i++) {
+        const p = pores[i];
+        const nyAdj = p.zone === 'nose' ? p.ny - (profile.noseLength - 1) * 0.11 : p.ny;
+        const nxAdj = p.zone === 'nose' ? p.nx * profile.noseWidth : p.nx;
+        const nz = Math.sqrt(Math.max(0.1, 1 - nxAdj * nxAdj - nyAdj * nyAdj));
+
+        deformHeadPoint(nxAdj, nyAdj, nz, profile, p.pos);
+        const nzX = Math.sqrt(Math.max(0.1, 1 - (nxAdj + eps) ** 2 - nyAdj * nyAdj));
+        const nzY = Math.sqrt(Math.max(0.1, 1 - nxAdj * nxAdj - (nyAdj + eps) ** 2));
+        deformHeadPoint(nxAdj + eps, nyAdj, nzX, profile, _pTmpX);
+        deformHeadPoint(nxAdj, nyAdj + eps, nzY, profile, _pTmpY);
+        _pTmpX.sub(p.pos);
+        _pTmpY.sub(p.pos);
+        p.normal.crossVectors(_pTmpX, _pTmpY).normalize();
+        if (p.normal.z < 0) p.normal.negate();
+
+        const uvObj = faceLocalToUV(nxAdj, nyAdj);
+        p.uv.set(uvObj.u, uvObj.v);
+
+        const zoneMult = profile.zoneBias?.[p.zone] ?? 1.0;
+        p.sizeScale = p.baseScale * zoneMult;
+
+        p.group.position.copy(p.pos);
+        p.group.quaternion.setFromUnitVectors(_upZ, p.normal);
+        if (p.status !== 'cleaned') {
+          p.craterMesh.scale.setScalar(p.sizeScale);
+          p.rimMesh.scale.setScalar(p.sizeScale);
+          p.capMesh.scale.set(p.sizeScale, p.sizeScale, p.sizeScale * 0.72);
+        }
+      }
+
+      // 7) Optional GLTFLoader hook when a preset defines a real `.glb` URL
+      tryLoadOptionalGLB(profile.glbUrl);
+
+      // 8) Update HUD profile metadata
+      const tone = getSkinTone(profile.skinId);
+      metaProfile.textContent = `${profile.ageGroup} · ${profile.gender}`;
+      summaryProfile.textContent = `${profile.label} · ${tone.name}`;
+      syncCustomizerUI();
+    }
+
+    function tryLoadOptionalGLB(url) {
+      clearGroup(gltfMountGroup);
+      proceduralHeadGroup.visible = true;
+      if (!url) return;
+
+      gltfLoader.load(
+        url,
+        (gltf) => {
+          const model = gltf.scene;
+          const box = new THREE.Box3().setFromObject(model);
+          const size = new THREE.Vector3();
+          const center = new THREE.Vector3();
+          box.getSize(size);
+          box.getCenter(center);
+          const scale = 2.4 / Math.max(size.x, size.y, size.z, 0.01);
+          model.scale.setScalar(scale);
+          model.position.sub(center.multiplyScalar(scale));
+          gltfMountGroup.add(model);
+          proceduralHeadGroup.visible = false;
+        },
+        undefined,
+        () => {
+          // Graceful fallback: keep procedural parametric head visible
+          proceduralHeadGroup.visible = true;
+        }
+      );
+    }
+
+    // =========================================================================
+    // 8. 5 ALAT 3D PROSEDURAL (`Warm Steamer`, `Loop Extractor`, `Tweezers`, `Pore Vacuum`, `Cotton Pad`)
+    // =========================================================================
+    const toolRoot = new THREE.Group();
+    toolRoot.name = 'active_tool_root';
+    scene.add(toolRoot);
+
+    const chromeMat = new THREE.MeshPhysicalMaterial({ color: 0xE6EAEF, metalness: 0.96, roughness: 0.16, clearcoat: 0.55 });
+    const brushedMat = new THREE.MeshStandardMaterial({ color: 0x9099A3, metalness: 0.72, roughness: 0.48 });
+    const tealMat = new THREE.MeshStandardMaterial({ color: 0x1D7A6E, metalness: 0.28, roughness: 0.42 });
+
+    // (1) Warm Steamer
+    const steamerTool = new THREE.Group();
+    steamerTool.name = 'warm_steamer';
+    const stBody = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 1.05, 22), new THREE.MeshPhysicalMaterial({ color: 0xFAF6F3, roughness: 0.28, clearcoat: 0.5 }));
+    stBody.position.set(0, -0.58, -0.22);
+    stBody.rotation.x = 0.25;
+    steamerTool.add(stBody);
+    const stNozzle = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.28, 22, 1, true), chromeMat);
+    stNozzle.position.set(0, 0.0, 0.0);
+    stNozzle.rotation.x = -Math.PI * 0.5;
+    steamerTool.add(stNozzle);
+    const stRing = new THREE.Mesh(new THREE.TorusGeometry(0.115, 0.018, 10, 24), new THREE.MeshBasicMaterial({ color: 0xFFB078 }));
+    stRing.position.z = 0.08;
+    steamerTool.add(stRing);
+    toolRoot.add(steamerTool);
+
+    // (2) Loop Extractor (slot `extractor_tool`)
+    const extractorTool = new THREE.Group();
+    extractorTool.name = 'extractor_tool';
+    const extLoop = new THREE.Mesh(new THREE.TorusGeometry(0.088, 0.014, 12, 30), chromeMat);
+    extLoop.rotation.x = 0.25;
+    extractorTool.add(extLoop);
+    const extNeck = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.036, 0.40, 14), chromeMat);
+    extNeck.position.set(0, -0.27, -0.02);
+    extractorTool.add(extNeck);
+    const extCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.044, 0.05, 16), tealMat);
+    extCollar.position.set(0, -0.49, -0.02);
+    extractorTool.add(extCollar);
+    const extShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.05, 1.25, 18), brushedMat);
+    extShaft.position.set(0, -1.14, -0.02);
+    extractorTool.add(extShaft);
+    extractorTool.rotation.set(-0.22, 0.16, 0.40);
+    toolRoot.add(extractorTool);
+
+    // (3) Precision Tweezers
+    const tweezersTool = new THREE.Group();
+    tweezersTool.name = 'precision_tweezers';
+    const twArmGeo = new THREE.BoxGeometry(0.022, 0.96, 0.052);
+    twArmGeo.translate(0, -0.48, 0);
+    const twLeft = new THREE.Mesh(twArmGeo, chromeMat);
+    twLeft.position.set(-0.04, 0.0, 0);
+    twLeft.rotation.z = -0.06;
+    const twRight = new THREE.Mesh(twArmGeo, chromeMat);
+    twRight.position.set(0.04, 0.0, 0);
+    twRight.rotation.z = 0.06;
+    const twBase = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.032, 0.16, 12), tealMat);
+    twBase.position.set(0, -0.94, 0);
+    tweezersTool.add(twLeft, twRight, twBase);
+    tweezersTool.rotation.set(-0.24, 0.2, 0.44);
+    toolRoot.add(tweezersTool);
+
+    // (4) Pore Vacuum
+    const vacuumTool = new THREE.Group();
+    vacuumTool.name = 'pore_vacuum';
+    const glassMat = new THREE.MeshPhysicalMaterial({
+      color: 0xDDF4F1,
+      roughness: 0.08,
+      metalness: 0.0,
+      transparent: true,
+      opacity: isSoftwareGl ? 0.55 : 0.42,
+      transmission: isSoftwareGl ? 0 : 0.65,
+      ior: 1.5,
+      thickness: 0.4,
+      clearcoat: 1.0,
+    });
+    const vacTip = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.085, 0.34, 24), glassMat);
+    vacTip.scale.set(1.22, 1.0, 0.85);
+    vacTip.rotation.x = Math.PI * 0.5;
+    vacTip.position.z = 0.05;
+    vacuumTool.add(vacTip);
+    const vacCollar = new THREE.Mesh(new THREE.TorusGeometry(0.095, 0.018, 10, 24), new THREE.MeshBasicMaterial({ color: 0x5EE0CE }));
+    vacCollar.position.z = -0.11;
+    vacuumTool.add(vacCollar);
+    const vacBody = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.115, 0.96, 20), new THREE.MeshPhysicalMaterial({ color: 0xFFFFFF, roughness: 0.26, clearcoat: 0.4 }));
+    vacBody.rotation.x = Math.PI * 0.32;
+    vacBody.position.set(0, -0.35, -0.45);
+    vacuumTool.add(vacBody);
+    toolRoot.add(vacuumTool);
+
+    // (5) Cotton Pad (slot `cotton_pad`)
+    const cottonPad = new THREE.Group();
+    cottonPad.name = 'cotton_pad';
+    const cotCanvas = document.createElement('canvas');
+    cotCanvas.width = 256;
+    cotCanvas.height = 256;
+    const cotCtx = cotCanvas.getContext('2d');
+    cotCtx.fillStyle = '#FAF8F5';
+    cotCtx.fillRect(0, 0, 256, 256);
+    const cotRng = mulberry32(55123);
+    for (let i = 0; i < 1400; i++) {
+      const x = cotRng() * 256;
+      const y = cotRng() * 256;
+      const a = cotRng() * Math.PI * 2;
+      cotCtx.strokeStyle = cotRng() < 0.5 ? 'rgba(218,212,204,0.34)' : 'rgba(255,255,255,0.6)';
+      cotCtx.lineWidth = 0.9;
+      cotCtx.beginPath();
+      cotCtx.moveTo(x, y);
+      cotCtx.lineTo(x + Math.cos(a) * 12, y + Math.sin(a) * 12);
+      cotCtx.stroke();
+    }
+    const cottonTex = new THREE.CanvasTexture(cotCanvas);
+    cottonTex.colorSpace = THREE.SRGBColorSpace;
+    const cottonMat = new THREE.MeshPhysicalMaterial({
+      color: 0xFCFAF7,
+      map: cottonTex,
+      roughness: 0.96,
+      sheen: 0.72,
+      sheenColor: new THREE.Color(0xFFFFFF),
+    });
+    const padGeo = new THREE.CylinderGeometry(0.32, 0.34, 0.11, 32);
+    padGeo.rotateX(Math.PI / 2);
+    cottonPad.add(new THREE.Mesh(padGeo, cottonMat));
+    const padRim = new THREE.Mesh(
+      new THREE.TorusGeometry(0.31, 0.04, 10, 32),
+      new THREE.MeshStandardMaterial({ color: 0xEDE7E0, roughness: 0.94 })
+    );
+    padRim.position.z = -0.015;
+    cottonPad.add(padRim);
+    const padTintMat = new THREE.MeshBasicMaterial({ color: 0xE6D3A5, transparent: true, opacity: 0, depthWrite: false });
+    const padTint = new THREE.Mesh(new THREE.CircleGeometry(0.18, 20), padTintMat);
+    padTint.position.z = 0.058;
+    cottonPad.add(padTint);
+    toolRoot.add(cottonPad);
+
+    const TOOLS = {
+      steamer: steamerTool,
+      extractor: extractorTool,
+      tweezers: tweezersTool,
+      vacuum: vacuumTool,
+      cotton: cottonPad,
+    };
+
+    // =========================================================================
+    // 9. SISTEM PARTIKEL (UAP HANGAT, SEDOT VACUUM, POP KERATIN, KILAU BERSIH)
+    // =========================================================================
+    const MAX_PT = 90;
+    const ptPositions = new Float32Array(MAX_PT * 3);
+    const ptColors = new Float32Array(MAX_PT * 3);
+    const ptGeo = new THREE.BufferGeometry();
+    ptGeo.setAttribute('position', new THREE.BufferAttribute(ptPositions, 3));
+    ptGeo.setAttribute('color', new THREE.BufferAttribute(ptColors, 3));
+    const ptMat = new THREE.PointsMaterial({
+      size: 0.085,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+    });
+    scene.add(new THREE.Points(ptGeo, ptMat));
+
+    const ptPool = [];
+    for (let i = 0; i < MAX_PT; i++) {
+      ptPool.push({ life: 0, pos: new THREE.Vector3(0, -99, 0), vel: new THREE.Vector3(), gravity: 0 });
+      ptPositions[i * 3 + 1] = -99;
+    }
+
+    function spawnParticles(origin, normal, count, hex, speed = 0.65, gravity = -1.2) {
+      const col = new THREE.Color(hex);
+      let n = 0;
+      for (let i = 0; i < MAX_PT && n < count; i++) {
+        const pt = ptPool[i];
+        if (pt.life <= 0) {
+          pt.life = 0.42 + Math.random() * 0.32;
+          pt.gravity = gravity;
+          pt.pos.copy(origin).addScaledVector(normal, 0.03);
+          pt.vel.set(
+            normal.x * speed * (0.4 + Math.random() * 0.7) + (Math.random() - 0.5) * speed,
+            normal.y * speed * (0.4 + Math.random() * 0.7) + (Math.random() - 0.5) * speed,
+            normal.z * speed * (0.4 + Math.random() * 0.7) + (Math.random() - 0.5) * speed
+          );
+          ptColors[i * 3] = col.r;
+          ptColors[i * 3 + 1] = col.g;
+          ptColors[i * 3 + 2] = col.b;
+          n++;
+        }
+      }
+      ptGeo.attributes.color.needsUpdate = true;
+    }
+
+    function updateParticles(dt) {
+      let dirty = false;
+      for (let i = 0; i < MAX_PT; i++) {
+        const pt = ptPool[i];
+        if (pt.life > 0) {
+          dirty = true;
+          pt.life -= dt;
+          if (pt.life <= 0) {
+            ptPositions[i * 3 + 1] = -99;
+          } else {
+            pt.vel.y += pt.gravity * dt;
+            pt.pos.addScaledVector(pt.vel, dt);
+            ptPositions[i * 3] = pt.pos.x;
+            ptPositions[i * 3 + 1] = pt.pos.y;
+            ptPositions[i * 3 + 2] = pt.pos.z;
+          }
+        }
+      }
+      if (dirty) ptGeo.attributes.position.needsUpdate = true;
+    }
+
+    // =========================================================================
+    // 10. STATE GAME, AKSI 5 ALAT, ANTRIAN OTOMATIS & RINGKASAN RONDE
+    // =========================================================================
+    let activeTool = 'extractor';
+    let roundActive = true;
+    let roundCompleted = false;
+    let roundElapsed = 0;
+    let autoResetTimer = 0;
+    let autoResetLastInt = AUTO_RESET_SECONDS;
+    let comboCounter = 0;
+    let lastExtractAt = 0;
+    let cottonDirty = 0;
+    let toolPressAnim = 0;
+    let tweezersPinchAnim = 0;
+    let toolVisibleTimer = 0;
+
+    let autoTask = null;
+    const autoQueue = [];
+
+    const raycaster = new THREE.Raycaster();
+    const pointerNDC = new THREE.Vector2(0, 0);
+    const _toolTargetPos = new THREE.Vector3(0.75, -0.25, 1.55);
+    const _toolTargetNormal = new THREE.Vector3(0, 0, 1);
+    const _worldPos = new THREE.Vector3();
+    const _worldNormal = new THREE.Vector3();
+    const _localHit = new THREE.Vector3();
+    const _camSph = new THREE.Spherical();
+    const _camOffset = new THREE.Vector3();
+
+    function setTool(tool, silent = false) {
+      if (!TOOLS[tool]) return;
+      activeTool = tool;
+      Object.entries(TOOLS).forEach(([k, obj]) => {
+        obj.visible = k === tool;
+      });
+      document.querySelectorAll('.tool-card').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.tool === tool);
+      });
+      if (!silent) sound.playSwitch();
+    }
+
+    function countStates() {
+      let active = 0, loosened = 0, extracted = 0, cleaned = 0;
+      const zones = { nose: 0, forehead: 0, cheek: 0, chin: 0 };
+      for (let i = 0; i < pores.length; i++) {
+        const s = pores[i].status;
+        if (s === 'active') active++;
+        else if (s === 'loosened') loosened++;
+        else if (s === 'extracted') extracted++;
+        else {
+          cleaned++;
+          zones[pores[i].zone]++;
+        }
+      }
+      return { active, loosened, extracted, cleaned, zones };
+    }
+
+    function updateHUD() {
+      const { cleaned, zones } = countStates();
+      const pct = Math.round((cleaned / TOTAL_PORES) * 100);
+      hudPct.textContent = `${pct}%`;
+      metaCleaned.textContent = `${cleaned} / ${TOTAL_PORES} bersih`;
+      progressFill.style.width = `${pct}%`;
+      progressBar.setAttribute('aria-valuenow', String(pct));
+      hudTimer.textContent = formatTime(roundElapsed);
+
+      if (cleaned === TOTAL_PORES && !roundCompleted) {
+        roundCompleted = true;
+        roundActive = false;
+        autoTask = null;
+        autoQueue.length = 0;
+        autoResetTimer = AUTO_RESET_SECONDS;
+        autoResetLastInt = AUTO_RESET_SECONDS;
+        summaryTime.textContent = formatTime(roundElapsed);
+        summaryCount.textContent = `${TOTAL_PORES} / ${TOTAL_PORES}`;
+        zNoseEl.textContent = `${zones.nose}/16`;
+        zForeheadEl.textContent = `${zones.forehead}/10`;
+        zCheekEl.textContent = `${zones.cheek}/8`;
+        zChinEl.textContent = `${zones.chin}/6`;
+        summaryCountdown.textContent = `Karakter acak berikutnya dalam ${AUTO_RESET_SECONDS}s`;
+        completeOverlay.classList.add('open');
+        sound.playComplete();
+      }
+    }
+
+    function resetRound(nextProfile = null) {
+      roundActive = true;
+      roundCompleted = false;
+      roundElapsed = 0;
+      autoResetTimer = 0;
+      autoTask = null;
+      autoQueue.length = 0;
+      comboCounter = 0;
+      cottonDirty = 0;
+      padTintMat.opacity = 0;
+      rednessMarks.length = 0;
+
+      for (let i = 0; i < pores.length; i++) {
+        const p = pores[i];
+        p.status = 'active';
+        p.extractVal = 0;
+        p.extractVel = 0;
+        p.cleanAnim = 0;
+        p.glowLife = 0;
+        p.craterMat.color.setHex(0x3D211A);
+        p.rimMat.color.setHex(0xCEA08D);
+        p.capMesh.visible = true;
+        p.capMesh.position.z = 0.004;
+        p.strandMesh.visible = false;
+        p.strandMesh.scale.set(0.01, 0.01, 0.01);
+        p.glowMat.opacity = 0;
+      }
+
+      if (nextProfile) {
+        applyCharacterProfile(structuredClone(nextProfile));
+      } else {
+        paintBaseSkinTexture(currentProfile);
+      }
+
+      completeOverlay.classList.remove('open');
+      setTool('extractor', true);
+      updateHUD();
+    }
+
+    function pickRandomPreset(excludeId = null) {
+      const pool = CHARACTER_PRESETS.filter((p) => p.id !== excludeId);
+      return pool[Math.floor(Math.random() * pool.length)] || CHARACTER_PRESETS[0];
+    }
+
+    function aimToolAtWorldPoint(worldPt, worldNm, offset = 0.08) {
+      _toolTargetPos.copy(worldPt).addScaledVector(worldNm, offset);
+      _toolTargetNormal.copy(worldNm);
+      toolVisibleTimer = 1.6;
+    }
+
+    function loosenPore(pore) {
+      if (!pore || pore.status !== 'active') return false;
+      pore.status = 'loosened';
+      pore.rimMat.color.setHex(0xE3A494);
+      pore.capMesh.position.z = 0.014;
+      pore.glowLife = 0.45;
+      pore.glowMat.color.setHex(0xFFB884);
+      return true;
+    }
+
+    function extractPore(pore, skipRednessPenalty = false) {
+      if (!pore || (pore.status !== 'active' && pore.status !== 'loosened')) return false;
+      const wasLoosened = pore.status === 'loosened';
+      const now = performance.now();
+      comboCounter = now - lastExtractAt < 1400 ? comboCounter + 1 : 0;
+      lastExtractAt = now;
+
+      pore.status = 'extracted';
+      pore.extractVal = 0.06;
+      pore.extractVel = 10.2;
+      pore.capMesh.visible = false;
+      pore.strandMesh.visible = true;
+      pore.rimMat.color.setHex(wasLoosened ? 0xDCAA98 : 0xDE8A82);
+      pore.craterMat.color.setHex(0x6D3930);
+
+      // Higher chance of temporary redness if extracted WITHOUT softening via Warm Steamer!
+      if (!skipRednessPenalty) {
+        if (!wasLoosened && Math.random() < 0.78) {
+          addRednessAtUV(pore.uv, 0.048, 0.56, 6.8);
+        } else if (wasLoosened) {
+          addRednessAtUV(pore.uv, 0.030, 0.18, 2.8);
+        }
+      }
+
+      pore.group.getWorldPosition(_worldPos);
+      _worldNormal.copy(pore.normal).transformDirection(headRoot.matrixWorld).normalize();
+      spawnParticles(_worldPos, _worldNormal, 6, 0xF5E7B8, 0.7, -1.2);
+      sound.playPop(comboCounter);
+      toolPressAnim = 1.0;
+      updateHUD();
+      return true;
+    }
+
+    function cleanPore(pore, withPluck = false) {
+      if (!pore || pore.status !== 'extracted') return false;
+      pore.status = 'cleaned';
+      pore.cleanAnim = 0.001;
+      pore.glowLife = 0.52;
+      pore.glowMat.color.setHex(0x7CE3D3);
+      pore.craterMat.color.setHex(0xC29584);
+      pore.rimMat.color.setHex(0xE0B8A7);
+
+      pore.group.getWorldPosition(_worldPos);
+      _worldNormal.copy(pore.normal).transformDirection(headRoot.matrixWorld).normalize();
+      if (withPluck) {
+        tweezersPinchAnim = 1.0;
+        spawnParticles(_worldPos, _worldNormal, 7, 0xF7ECC7, 0.85, -1.0);
+        sound.playPluck();
+      } else {
+        cottonDirty = Math.min(1, cottonDirty + 0.025);
+        padTintMat.opacity = cottonDirty * 0.45;
+        calmRednessNearUV(pore.uv, 0.095, 2.8);
+        spawnParticles(_worldPos, _worldNormal, 7, 0x8CE6D8, 0.65, -0.5);
+        sound.playWipe();
+      }
+      updateHUD();
+      return true;
+    }
+
+    function applyToolAtHit(hit) {
+      if (!hit || roundCompleted) return;
+      _worldNormal.copy(hit.face.normal).transformDirection(hit.object.matrixWorld).normalize();
+      headRoot.worldToLocal(_localHit.copy(hit.point));
+      aimToolAtWorldPoint(hit.point, _worldNormal, activeTool === 'steamer' ? 0.24 : activeTool === 'cotton' ? 0.11 : 0.08);
+
+      if (activeTool === 'steamer') {
+        let softened = 0;
+        for (const p of pores) {
+          if (p.status === 'active' && p.pos.distanceTo(_localHit) <= 0.48) {
+            if (loosenPore(p)) softened++;
+          }
+        }
+        spawnParticles(hit.point, _worldNormal, 14, 0xFFF2E2, 0.75, 0.45);
+        sound.playSteam();
+        if (softened > 0) updateHUD();
+        return;
+      }
+
+      if (activeTool === 'extractor') {
+        let best = null;
+        let bestD = 0.22;
+        for (const p of pores) {
+          if ((p.status === 'active' || p.status === 'loosened') && p.pos.distanceTo(_localHit) < bestD) {
+            bestD = p.pos.distanceTo(_localHit);
+            best = p;
+          }
+        }
+        if (best) {
+          extractPore(best);
+        } else {
+          if (hit.uv) addRednessAtUV(hit.uv, 0.045, 0.56, 6.2);
+          toolPressAnim = 0.5;
+          sound.playSoftTap();
+        }
+        return;
+      }
+
+      if (activeTool === 'tweezers') {
+        let best = null;
+        let bestD = 0.26;
+        for (const p of pores) {
+          if (p.status === 'extracted' && p.pos.distanceTo(_localHit) < bestD) {
+            bestD = p.pos.distanceTo(_localHit);
+            best = p;
+          }
+        }
+        if (best) {
+          cleanPore(best, true);
+        } else {
+          tweezersPinchAnim = 0.6;
+          sound.playSoftTap();
+        }
+        return;
+      }
+
+      if (activeTool === 'vacuum') {
+        let count = 0;
+        for (const p of pores) {
+          if (p.status === 'loosened' && p.pos.distanceTo(_localHit) <= 0.56) {
+            if (extractPore(p, true)) count++;
+          }
+        }
+        spawnParticles(hit.point, _worldNormal, 12, 0x9AF0E4, -0.55, 0.25);
+        sound.playVacuum(count);
+        toolPressAnim = 0.8;
+        if (count === 0) showToast('Tips:', 'Uapi dulu pakai Steamer (1) agar pori lunak!');
+        return;
+      }
+
+      if (activeTool === 'cotton') {
+        let cleanedAny = false;
+        for (const p of pores) {
+          if (p.status === 'extracted' && p.pos.distanceTo(_localHit) <= 0.55) {
+            if (cleanPore(p, false)) cleanedAny = true;
+          }
+        }
+        if (hit.uv) calmRednessNearUV(hit.uv, 0.11, 3.0);
+        if (!cleanedAny) {
+          sound.playWipe();
+          spawnParticles(hit.point, _worldNormal, 5, 0xFFFFFF, 0.45, -0.2);
+        }
+      }
+    }
+
+    // =========================================================================
+    // 11. EVENT TIKTOK LIVE (`ws://localhost:8081`) & CHOREOGRAPHY OTOMATIS
+    // =========================================================================
+    function pickRandomPores(filterFn, count) {
+      const list = pores.filter(filterFn);
+      for (let i = list.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [list[i], list[j]] = [list[j], list[i]];
+      }
+      return list.slice(0, count);
+    }
+
+    function handleGiftEvent(user, giftId) {
+      if (roundCompleted) return;
+      const id = Number(giftId) || 1;
+
+      if (id >= 10) {
+        const targets = pickRandomPores((p) => p.status === 'active' || p.status === 'loosened', 5);
+        showToast(user, 'Gift Kombo! Steamer + 5 ekstrak + Kapas!', 'combo');
+        autoQueue.push({ kind: 'steam', targets });
+        targets.forEach((p) => autoQueue.push({ kind: 'extract', pore: p, soft: true }));
+        autoQueue.push({ kind: 'cottonSweep' });
+      } else if (id >= 5) {
+        const targets = pickRandomPores((p) => p.status === 'active' || p.status === 'loosened', 3);
+        showToast(user, `Pore Vacuum (${targets.length} pori)!`, 'combo');
+        autoQueue.push({ kind: 'vacuum', targets });
+      } else {
+        const targets = pickRandomPores((p) => p.status === 'active' || p.status === 'loosened', 1);
+        showToast(user, 'Gift — Loop Extractor otomatis!');
+        if (targets.length > 0) autoQueue.push({ kind: 'extract', pore: targets[0], soft: false });
+        else autoQueue.push({ kind: 'cottonSweep' });
+      }
+    }
+
+    function handleChatEvent(user, text) {
+      const clean = String(text || '').trim().toLowerCase();
+      if (clean.includes('putar')) {
+        showToast(user, ': "putar" — kamera +90°');
+        rotateCameraByDegrees(90);
+      } else if (clean.includes('ganti')) {
+        const next = pickRandomPreset(currentProfile.id);
+        showToast(user, `: "ganti" — ${next.label}`);
+        resetRound(next);
+      } else if (clean.includes('merah')) {
+        showToast(user, `: "${text}"`, 'red');
+        const uv = faceLocalToUV((Math.random() - 0.5) * 0.72, (Math.random() - 0.4) * 0.85);
+        addRednessAtUV(uv, 0.068, 0.52, 6.4);
+        sound.playSoftTap();
+      }
+    }
+
+    function stepAutoQueue(dt) {
+      if (roundCompleted) {
+        autoTask = null;
+        autoQueue.length = 0;
+        return;
+      }
+      if (!autoTask && autoQueue.length > 0) {
+        const next = autoQueue.shift();
+        autoTask = { ...next, timer: 0, done: false };
+        if (next.kind === 'steam') setTool('steamer', true);
+        else if (next.kind === 'extract') setTool('extractor', true);
+        else if (next.kind === 'vacuum') setTool('vacuum', true);
+        else if (next.kind === 'cottonSweep') setTool('cotton', true);
+      }
+      if (!autoTask) return;
+
+      autoTask.timer += dt;
+
+      if (autoTask.kind === 'steam') {
+        const t = Math.min(1, autoTask.timer / 0.85);
+        const uvX = Math.sin(t * Math.PI * 2) * 0.25;
+        const uvY = -0.1 + Math.cos(t * Math.PI) * 0.22;
+        const nz = Math.sqrt(Math.max(0.1, 1 - uvX * uvX - uvY * uvY));
+        deformHeadPoint(uvX, uvY, nz, currentProfile, _worldPos);
+        headRoot.localToWorld(_worldPos);
+        aimToolAtWorldPoint(_worldPos, _worldNormal.set(0, 0, 1), 0.34);
+        spawnParticles(_worldPos, _worldNormal, 2, 0xFFF2E2, 0.65, 0.35);
+        if (!autoTask.done && autoTask.timer > 0.32) {
+          autoTask.done = true;
+          sound.playSteam();
+          (autoTask.targets || []).forEach((p) => loosenPore(p));
+          updateHUD();
+        }
+        if (autoTask.timer >= 0.85) autoTask = null;
+      } else if (autoTask.kind === 'extract') {
+        const p = autoTask.pore;
+        if (!p || (p.status !== 'active' && p.status !== 'loosened')) {
+          autoTask = null;
+          return;
+        }
+        p.group.getWorldPosition(_worldPos);
+        _worldNormal.copy(p.normal).transformDirection(headRoot.matrixWorld).normalize();
+        aimToolAtWorldPoint(_worldPos, _worldNormal, autoTask.done ? 0.16 : 0.04);
+        if (!autoTask.done && autoTask.timer >= 0.20) {
+          autoTask.done = true;
+          extractPore(p, autoTask.soft);
+        }
+        if (autoTask.timer >= 0.44) autoTask = null;
+      } else if (autoTask.kind === 'vacuum') {
+        const list = autoTask.targets || [];
+        const focus = list[0];
+        if (focus) {
+          focus.group.getWorldPosition(_worldPos);
+          _worldNormal.copy(focus.normal).transformDirection(headRoot.matrixWorld).normalize();
+          aimToolAtWorldPoint(_worldPos, _worldNormal, 0.10);
+        }
+        if (!autoTask.done && autoTask.timer >= 0.26) {
+          autoTask.done = true;
+          let count = 0;
+          list.forEach((p) => {
+            if (p.status === 'active') loosenPore(p);
+            if (extractPore(p, true)) count++;
+          });
+          sound.playVacuum(count);
+        }
+        if (autoTask.timer >= 0.65) autoTask = null;
+      } else if (autoTask.kind === 'cottonSweep') {
+        const t = Math.min(1, autoTask.timer / 1.05);
+        const fx = THREE.MathUtils.lerp(-0.46, 0.46, t);
+        const fy = -0.18 + Math.sin(t * Math.PI * 2.2) * 0.28;
+        const nz = Math.sqrt(Math.max(0.1, 1 - fx * fx - fy * fy));
+        deformHeadPoint(fx, fy, nz, currentProfile, _worldPos);
+        headRoot.localToWorld(_worldPos);
+        aimToolAtWorldPoint(_worldPos, _worldNormal.set(0, 0, 1), 0.13);
+        headRoot.worldToLocal(_localHit.copy(_worldPos));
+        pores.forEach((p) => {
+          if (p.status === 'extracted' && p.pos.distanceTo(_localHit) <= 0.56) {
+            cleanPore(p, false);
+          }
+        });
+        if (t >= 1) autoTask = null;
+      }
+    }
+
+    // WebSocket bridge with silent 3s reconnect
+    let ws = null;
+    let wsTimer = 0;
+    function connectWebSocket() {
+      if (wsTimer) clearTimeout(wsTimer);
+      if (typeof WebSocket === 'undefined') return;
+      try {
+        ws = new WebSocket(WS_URL);
+      } catch {
+        wsLabel.textContent = 'Offline';
+        wsLabel.classList.remove('connected');
+        wsTimer = window.setTimeout(connectWebSocket, WS_RECONNECT_MS);
+        return;
+      }
+      ws.addEventListener('open', () => {
+        wsLabel.textContent = 'Terhubung';
+        wsLabel.classList.add('connected');
+      });
+      ws.addEventListener('message', (ev) => {
+        try {
+          const data = JSON.parse(ev.data);
+          if (!data || typeof data !== 'object') return;
+          const user = String(data.user || 'Penonton').slice(0, 26);
+          if (data.type === 'gift') handleGiftEvent(user, data.giftId);
+          else if (data.type === 'chat') handleChatEvent(user, data.text);
+        } catch {}
+      });
+      const retry = () => {
+        wsLabel.textContent = 'Offline';
+        wsLabel.classList.remove('connected');
+        if (!wsTimer) wsTimer = window.setTimeout(connectWebSocket, WS_RECONNECT_MS);
+      };
+      ws.addEventListener('error', () => { try { ws?.close(); } catch {} retry(); });
+      ws.addEventListener('close', retry);
+    }
+    connectWebSocket();
+
+    // =========================================================================
+    // 12. INPUT SEPARATION (SHORT CLICK = ALAT, DRAG = PUTAR KEPALA 360°)
+    // =========================================================================
+    let downX = 0, downY = 0, downAt = 0;
+
+    renderer.domElement.addEventListener('pointerdown', (e) => {
+      sound.unlock();
+      if (e.button === 0) {
+        downX = e.clientX;
+        downY = e.clientY;
+        downAt = performance.now();
+      }
+    });
+
+    renderer.domElement.addEventListener('pointerup', (e) => {
+      if (e.button !== 0 || autoTask) return;
+      const dist = Math.hypot(e.clientX - downX, e.clientY - downY);
+      const elapsed = performance.now() - downAt;
+      // Short crisp tap/click uses the active tool; drags cleanly orbit 360°!
+      if (dist < 6 && elapsed < 340) {
+        const rect = renderer.domElement.getBoundingClientRect();
+        pointerNDC.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+        pointerNDC.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+        raycaster.setFromCamera(pointerNDC, camera);
+        const hits = raycaster.intersectObject(headMesh, false);
+        if (hits.length > 0) applyToolAtHit(hits[0]);
+      }
+    });
+
+    // Subtle tool hover hint over head surface without overriding drag cursor
+    renderer.domElement.addEventListener('pointermove', (e) => {
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointerNDC.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      pointerNDC.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      if (e.buttons === 0 && !autoTask) {
+        raycaster.setFromCamera(pointerNDC, camera);
+        const hits = raycaster.intersectObject(headMesh, false);
+        canvasHost.classList.toggle('tool-aim', hits.length > 0);
+        if (hits.length > 0) {
+          _worldNormal.copy(hits[0].face.normal).transformDirection(headMesh.matrixWorld).normalize();
+          aimToolAtWorldPoint(hits[0].point, _worldNormal, activeTool === 'steamer' ? 0.25 : 0.13);
+        }
+      }
+    });
+
+    // =========================================================================
+    // 13. UI CONTROLS, CUSTOMIZER, CAMERA PRESETS & SHORTCUT KEYBOARD
+    // =========================================================================
+    function buildCustomizerUI() {
+      presetGrid.innerHTML = '';
+      CHARACTER_PRESETS.forEach((p) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'preset-btn';
+        b.dataset.id = p.id;
+        b.textContent = p.label.replace('Perempuan', 'Pr').replace('Laki-laki', 'Lk');
+        b.title = p.label;
+        b.addEventListener('click', () => {
+          sound.unlock();
+          resetRound(p);
+          showToast('Karakter:', p.label);
+        });
+        presetGrid.appendChild(b);
+      });
+
+      skinSwatches.innerHTML = '';
+      SKIN_TONES.forEach((t) => {
+        const s = document.createElement('button');
+        s.type = 'button';
+        s.className = 'swatch-btn';
+        s.style.backgroundColor = t.base;
+        s.dataset.skin = t.id;
+        s.title = t.name;
+        s.addEventListener('click', () => {
+          currentProfile.skinId = t.id;
+          paintBaseSkinTexture(currentProfile);
+          syncCustomizerUI();
+        });
+        skinSwatches.appendChild(s);
+      });
+    }
+
+    function syncCustomizerUI() {
+      document.querySelectorAll('.preset-btn').forEach((b) => {
+        b.classList.toggle('active', b.dataset.id === currentProfile.id);
+      });
+      document.querySelectorAll('#gender-bar .seg-btn').forEach((b) => {
+        b.classList.toggle('active', b.dataset.gender === currentProfile.gender);
+      });
+      document.querySelectorAll('#age-bar .seg-btn').forEach((b) => {
+        b.classList.toggle('active', b.dataset.age === currentProfile.ageGroup);
+      });
+      document.querySelectorAll('.swatch-btn').forEach((b) => {
+        b.classList.toggle('active', b.dataset.skin === currentProfile.skinId);
+      });
+      metaProfile.textContent = `${currentProfile.ageGroup} · ${currentProfile.gender}`;
+    }
+
+    genderBar.addEventListener('click', (e) => {
+      const btn = e.target.closest('.seg-btn');
+      if (!btn) return;
+      const g = btn.dataset.gender;
+      currentProfile.gender = g;
+      if (g === 'Perempuan') {
+        currentProfile.jawWidth = 0.91;
+        currentProfile.browThickness = 0.85;
+        currentProfile.stubble = 0.0;
+        currentProfile.blushStrength = 0.30;
+        if (currentProfile.ageGroup !== 'Lansia') currentProfile.hairStyle = 'bob_soft';
+      } else if (g === 'Laki-laki') {
+        currentProfile.jawWidth = 1.10;
+        currentProfile.browThickness = 1.30;
+        currentProfile.stubble = currentProfile.ageGroup === 'Remaja' ? 0.05 : 0.45;
+        currentProfile.blushStrength = 0.14;
+        if (currentProfile.ageGroup !== 'Lansia') currentProfile.hairStyle = 'short_layered';
+      } else {
+        currentProfile.jawWidth = 1.00;
+        currentProfile.browThickness = 1.02;
+        currentProfile.stubble = 0.10;
+        currentProfile.blushStrength = 0.20;
+      }
+      applyCharacterProfile(currentProfile);
+    });
+
+    ageBar.addEventListener('click', (e) => {
+      const btn = e.target.closest('.seg-btn');
+      if (!btn) return;
+      const a = btn.dataset.age;
+      currentProfile.ageGroup = a;
+      if (a === 'Remaja') {
+        currentProfile.wrinkles = 0.05;
+        currentProfile.dryness = 0.10;
+        currentProfile.hairColor = 0x281E1A;
+        currentProfile.browColor = '#34261F';
+      } else if (a === 'Dewasa') {
+        currentProfile.wrinkles = 0.20;
+        currentProfile.dryness = 0.18;
+        currentProfile.hairColor = 0x2F221C;
+        currentProfile.browColor = '#3C2B22';
+      } else if (a === 'Paruh Baya') {
+        currentProfile.wrinkles = 0.58;
+        currentProfile.dryness = 0.36;
+        currentProfile.hairColor = 0x4C4642;
+        currentProfile.browColor = '#4A433E';
+        currentProfile.hairStyle = 'balding_side';
+      } else {
+        currentProfile.wrinkles = 0.94;
+        currentProfile.dryness = 0.68;
+        currentProfile.hairColor = 0xBDBBB8;
+        currentProfile.browColor = '#989490';
+        currentProfile.hairStyle = 'silver_short';
+      }
+      applyCharacterProfile(currentProfile);
+    });
+
+    btnCharRandom.addEventListener('click', () => {
+      sound.unlock();
+      const p = pickRandomPreset(currentProfile.id);
+      resetRound(p);
+      showToast('Karakter Acak:', p.label);
+    });
+
+    document.querySelectorAll('.tool-card').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        sound.unlock();
+        setTool(btn.dataset.tool);
+      });
+    });
+
+    function toggleToolDock() {
+      const closed = document.body.classList.toggle('tool-dock-closed');
+      btnToggleTools.classList.toggle('active', !closed);
+    }
+
+    btnToggleTools.addEventListener('click', toggleToolDock);
+    btnToggleChar.addEventListener('click', () => {
+      const open = charDrawer.classList.toggle('open');
+      btnToggleChar.classList.toggle('active', open);
+    });
+    btnToggleSim.addEventListener('click', () => {
+      const open = simPanelWrap.classList.toggle('open');
+      btnToggleSim.classList.toggle('active', open);
+    });
+
+    btnAudio.addEventListener('click', () => {
+      sound.muted = !sound.muted;
+      btnAudio.textContent = sound.muted ? 'OFF' : 'SFX';
+      if (!sound.muted) sound.playSwitch();
+    });
+
+    function toggleObsClean() {
+      document.body.classList.toggle('obs-clean');
+    }
+    btnObsHide.addEventListener('click', toggleObsClean);
+    obsRevealBtn.addEventListener('click', toggleObsClean);
+
+    // Camera Quick Angles
+    camBar.addEventListener('click', (e) => {
+      const btn = e.target.closest('.cam-btn');
+      if (!btn) return;
+      if (btn.id === 'btn-cam-auto') {
+        autoRotateEnabled = !autoRotateEnabled;
+        controls.autoRotate = autoRotateEnabled;
+        btn.classList.toggle('active', autoRotateEnabled);
+        return;
+      }
+      camBar.querySelectorAll('[data-cam]').forEach((b) => b.classList.toggle('active', b === btn));
+      const mode = btn.dataset.cam;
+      if (mode === 'front') moveCameraPreset(0, 1.50, 5.15);
+      else if (mode === 'left') moveCameraPreset(-Math.PI * 0.42, 1.52, 5.05);
+      else if (mode === 'right') moveCameraPreset(Math.PI * 0.42, 1.52, 5.05);
+      else if (mode === 'top') moveCameraPreset(0, 0.72, 5.15);
+    });
+
+    // Simulator Buttons
+    document.getElementById('btn-sim-g1').addEventListener('click', () => handleGiftEvent('Saki', 1));
+    document.getElementById('btn-sim-g5').addEventListener('click', () => handleGiftEvent('Rina', 7));
+    document.getElementById('btn-sim-g10').addEventListener('click', () => handleGiftEvent('Haru', 12));
+    document.getElementById('btn-sim-putar').addEventListener('click', () => handleChatEvent('Budi', 'putar'));
+    document.getElementById('btn-sim-ganti').addEventListener('click', () => handleChatEvent('Nadia', 'ganti'));
+    document.getElementById('btn-sim-merah').addEventListener('click', () => handleChatEvent('Dina', 'merah'));
+    btnRestart.addEventListener('click', () => {
+      sound.unlock();
+      resetRound(pickRandomPreset(currentProfile.id));
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.key === '1') setTool('steamer');
+      else if (e.key === '2') setTool('extractor');
+      else if (e.key === '3') setTool('tweezers');
+      else if (e.key === '4') setTool('vacuum');
+      else if (e.key === '5') setTool('cotton');
+      else if (e.key === 'Tab') {
+        e.preventDefault();
+        toggleToolDock();
+      } else if (e.key === 'h' || e.key === 'H') {
+        toggleObsClean();
+      } else if (e.key === 'r' || e.key === 'R') {
+        if (roundCompleted) resetRound(pickRandomPreset(currentProfile.id));
+      }
+    });
+
+    // =========================================================================
+    // 14. RESIZE RESPONSIF (1080x1920 OBS & BROWSER)
+    // =========================================================================
+    function handleResize() {
+      const w = canvasHost.clientWidth || 1080;
+      const h = canvasHost.clientHeight || 1920;
+      camera.aspect = w / h;
+      camera.fov = w / h < 0.56 ? 38 : 35;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h, false);
+    }
+    handleResize();
+    window.addEventListener('resize', handleResize);
+    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(handleResize).observe(canvasHost);
+
+    window.addEventListener('beforeunload', () => {
+      if (wsTimer) clearTimeout(wsTimer);
+      if (frameId) { cancelAnimationFrame(frameId); clearTimeout(frameId); }
+      try { ws?.close(); } catch {}
+    });
+
+    // Initialize UI, Head, Tools & Start
+    buildCustomizerUI();
+    applyCharacterProfile(structuredClone(CHARACTER_PRESETS[0]));
+    setTool('extractor', true);
+    updateHUD();
+    if (!isSoftwareGl) renderer.compile(scene, camera);
+
+    // =========================================================================
+    // 15. ANIMATION LOOP (`afterDraw` UNTUK SOFTWARE WEBGL)
+    // =========================================================================
+    let lastTime = performance.now();
+    let frameId = 0;
+    let hudTick = 0;
+
+    function afterDraw(cb) {
+      const gl = renderer.getContext();
+      const sync = gl?.fenceSync ? gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) : null;
+      if (!sync) { frameId = window.setTimeout(cb, 80); return; }
+      gl.flush();
+      const poll = () => {
+        const s = gl.getSyncParameter(sync, gl.SYNC_STATUS);
+        if (s === gl.UNSIGNALED) frameId = window.setTimeout(poll, 5);
+        else { gl.deleteSync(sync); frameId = window.setTimeout(cb, 80); }
+      };
+      frameId = window.setTimeout(poll, 5);
+    }
+
+    function tick(now) {
+      const dt = Math.min(Math.max((now - lastTime) * 0.001, 0.001), 0.05);
+      lastTime = now;
+      const tSec = now * 0.001;
+
+      if (roundActive) {
+        roundElapsed += dt;
+        hudTick += dt;
+        if (hudTick >= 0.25) {
+          hudTick = 0;
+          hudTimer.textContent = formatTime(roundElapsed);
+        }
+      } else if (roundCompleted) {
+        autoResetTimer -= dt;
+        const left = Math.max(0, Math.ceil(autoResetTimer));
+        if (left !== autoResetLastInt) {
+          autoResetLastInt = left;
+          summaryCountdown.textContent = `Karakter acak berikutnya dalam ${left}s`;
+        }
+        if (autoResetTimer <= 0) resetRound(pickRandomPreset(currentProfile.id));
+      }
+
+      // Smooth damped camera preset transitions
+      if (camTransition) {
+        _camOffset.copy(camera.position).sub(controls.target);
+        _camSph.setFromVector3(_camOffset);
+        let dTheta = camTransition.azimuth - _camSph.theta;
+        while (dTheta > Math.PI) dTheta -= Math.PI * 2;
+        while (dTheta < -Math.PI) dTheta += Math.PI * 2;
+        _camSph.theta += dTheta * (1 - Math.exp(-8 * dt));
+        _camSph.phi = THREE.MathUtils.damp(_camSph.phi, camTransition.polar, 8, dt);
+        _camSph.radius = THREE.MathUtils.damp(_camSph.radius, camTransition.dist, 8, dt);
+        _camOffset.setFromSpherical(_camSph);
+        camera.position.copy(controls.target).add(_camOffset);
+        if (Math.abs(dTheta) < 0.005 && Math.abs(_camSph.phi - camTransition.polar) < 0.005) {
+          camTransition = null;
+        }
+      }
+      controls.update();
+
+      // Gentle living breath motion on entire head group
+      headRoot.position.y = Math.sin(tSec * 1.1) * 0.018;
+
+      stepAutoQueue(dt);
+
+      // Tool visibility & damped glide
+      toolVisibleTimer = Math.max(0, toolVisibleTimer - dt);
+      toolRoot.visible = toolVisibleTimer > 0 || Boolean(autoTask);
+      toolPressAnim = THREE.MathUtils.damp(toolPressAnim, 0, 12, dt);
+      tweezersPinchAnim = THREE.MathUtils.damp(tweezersPinchAnim, 0, 11, dt);
+
+      toolRoot.position.x = THREE.MathUtils.damp(toolRoot.position.x, _toolTargetPos.x, 16, dt);
+      toolRoot.position.y = THREE.MathUtils.damp(toolRoot.position.y, _toolTargetPos.y, 16, dt);
+      toolRoot.position.z = THREE.MathUtils.damp(
+        toolRoot.position.z,
+        _toolTargetPos.z - toolPressAnim * 0.06,
+        16,
+        dt
+      );
+
+      // Orient tool nicely toward face surface normal
+      toolRoot.lookAt(
+        toolRoot.position.x - _toolTargetNormal.x,
+        toolRoot.position.y - _toolTargetNormal.y,
+        toolRoot.position.z - _toolTargetNormal.z
+      );
+
+      // Animate tweezers pinch arms
+      twLeft.rotation.z = -0.06 + tweezersPinchAnim * 0.085;
+      twRight.rotation.z = 0.06 - tweezersPinchAnim * 0.085;
+
+      // Update elastic keratin plug strands & glow feedback on all 40 pores
+      for (let i = 0; i < pores.length; i++) {
+        const p = pores[i];
+        if (p.status === 'extracted') {
+          const force = (1 - p.extractVal) * 145;
+          p.extractVel += (force - p.extractVel * 12) * dt;
+          p.extractVal += p.extractVel * dt;
+          const s = Math.max(0.05, p.extractVal);
+          p.strandMesh.scale.set(0.9 + 0.1 * s, 0.9 + 0.1 * s, s);
+          p.strandMesh.rotation.z = Math.sin(tSec * 4.2 + p.wobblePhase) * 0.10;
+        } else if (p.status === 'cleaned' && p.cleanAnim > 0 && p.cleanAnim < 1) {
+          p.cleanAnim = Math.min(1, p.cleanAnim + dt * 5.8);
+          const k = 1 - p.cleanAnim;
+          p.strandMesh.scale.set(k, k, Math.max(0.01, k * 1.2));
+          p.craterMesh.scale.setScalar(p.sizeScale * (0.45 + 0.55 * k));
+          if (p.cleanAnim >= 1) p.strandMesh.visible = false;
+        }
+
+        if (p.glowLife > 0) {
+          p.glowLife = Math.max(0, p.glowLife - dt);
+          const g = 1 - p.glowLife / 0.52;
+          p.glowMesh.scale.setScalar(0.55 + g * 1.45);
+          p.glowMat.opacity = (1 - g) * 0.72;
+        } else if (p.glowMat.opacity > 0) {
+          p.glowMat.opacity = 0;
+        }
+      }
+
+      updateParticles(dt);
+      updateRednessCanvas(dt, now);
+      renderer.render(scene, camera);
+
+      if (isSoftwareGl) afterDraw(() => tick(performance.now()));
+      else frameId = requestAnimationFrame(tick);
+    }
+
+    tick(performance.now());
+  </script>
+</body>
+</html>
